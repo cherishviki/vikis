@@ -9,133 +9,150 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"vikings/services/api/internal/model"
 )
 
 var (
-	ErrInvalidInput       = errors.New("invalid input")
-	ErrEmailExists        = errors.New("email already exists")
-	ErrInvalidCredentials = errors.New("invalid credentials")
-	ErrUnauthorized       = errors.New("unauthorized")
+	ErrInvalidCredential = errors.New("invalid credential")
+	ErrInvalidRefresh    = errors.New("invalid refresh token")
+	ErrEmailExists       = errors.New("email already exists")
+	ErrInvalidEmail      = errors.New("invalid email")
+	ErrInvalidPassword   = errors.New("invalid password")
+	ErrInvalidNickname   = errors.New("invalid nickname")
+	ErrUnauthorized      = errors.New("unauthorized")
 )
 
-type User struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	Email     string    `json:"email"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-type UserStore interface {
-	CreateUser(ctx context.Context, name string, email string, passwordHash string) (User, error)
-	FindUserByEmail(ctx context.Context, email string) (User, string, error)
-	FindUserByID(ctx context.Context, id int64) (User, error)
-	SaveSession(ctx context.Context, token string, userID int64, ttl time.Duration) error
-	FindSessionUserID(ctx context.Context, token string) (int64, error)
+type Store interface {
+	CreateUser(ctx context.Context, email string, passwordHash string, nickname string) (model.User, error)
+	FindUserWithPasswordByEmail(ctx context.Context, email string) (model.User, string, error)
+	FindUserByID(ctx context.Context, userID int64) (model.User, error)
+	SaveAccessToken(ctx context.Context, token string, userID int64, ttl time.Duration) error
+	SaveRefreshToken(ctx context.Context, token string, userID int64, ttl time.Duration) error
+	FindUserIDByRefreshToken(ctx context.Context, token string) (int64, error)
 }
 
 type Service struct {
-	store      UserStore
-	sessionTTL time.Duration
+	store      Store
+	accessTTL  time.Duration
+	refreshTTL time.Duration
 }
 
-type AuthResult struct {
-	Token string `json:"token"`
-	User  User   `json:"user"`
+func NewService(store Store, accessTTL time.Duration, refreshTTL time.Duration) *Service {
+	return &Service{store: store, accessTTL: accessTTL, refreshTTL: refreshTTL}
 }
 
-func NewService(store UserStore, sessionTTL time.Duration) *Service {
-	return &Service{
-		store:      store,
-		sessionTTL: sessionTTL,
-	}
-}
-
-func (s *Service) Register(ctx context.Context, name string, email string, password string) (AuthResult, error) {
-	name = strings.TrimSpace(name)
+func (s *Service) Register(ctx context.Context, email string, password string, nickname string) (*model.AuthResult, error) {
 	email = normalizeEmail(email)
+	nickname = strings.TrimSpace(nickname)
 
-	if name == "" || email == "" || len(password) < 8 {
-		return AuthResult{}, ErrInvalidInput
+	if !strings.Contains(email, "@") {
+		return nil, ErrInvalidEmail
+	}
+	if len(password) < 8 {
+		return nil, ErrInvalidPassword
+	}
+	if len([]rune(nickname)) < 2 || len([]rune(nickname)) > 32 {
+		return nil, ErrInvalidNickname
 	}
 
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return AuthResult{}, err
+		return nil, err
 	}
 
-	user, err := s.store.CreateUser(ctx, name, email, string(passwordHash))
+	user, err := s.store.CreateUser(ctx, email, string(passwordHash), nickname)
 	if err != nil {
-		return AuthResult{}, err
+		if strings.Contains(err.Error(), "email already exists") {
+			return nil, ErrEmailExists
+		}
+		return nil, err
 	}
 
-	token, err := generateToken()
-	if err != nil {
-		return AuthResult{}, err
-	}
-
-	if err := s.store.SaveSession(ctx, token, user.ID, s.sessionTTL); err != nil {
-		return AuthResult{}, err
-	}
-
-	return AuthResult{
-		Token: token,
-		User:  user,
-	}, nil
+	return s.issueTokens(ctx, user)
 }
 
-func (s *Service) Login(ctx context.Context, email string, password string) (AuthResult, error) {
-	email = normalizeEmail(email)
-	if email == "" || password == "" {
-		return AuthResult{}, ErrInvalidInput
-	}
-
-	user, passwordHash, err := s.store.FindUserByEmail(ctx, email)
+func (s *Service) Login(ctx context.Context, email string, password string) (*model.AuthResult, error) {
+	user, passwordHash, err := s.store.FindUserWithPasswordByEmail(ctx, normalizeEmail(email))
 	if err != nil {
-		return AuthResult{}, err
+		return nil, ErrInvalidCredential
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)); err != nil {
-		return AuthResult{}, ErrInvalidCredentials
+		return nil, ErrInvalidCredential
 	}
 
-	token, err := generateToken()
+	return s.issueTokens(ctx, user)
+}
+
+func (s *Service) Refresh(ctx context.Context, refreshToken string) (*model.RefreshResult, error) {
+	userID, err := s.store.FindUserIDByRefreshToken(ctx, strings.TrimSpace(refreshToken))
 	if err != nil {
-		return AuthResult{}, err
+		return nil, ErrInvalidRefresh
 	}
 
-	if err := s.store.SaveSession(ctx, token, user.ID, s.sessionTTL); err != nil {
-		return AuthResult{}, err
+	accessToken, expireAt, err := s.issueAccessToken(ctx, userID)
+	if err != nil {
+		return nil, err
 	}
 
-	return AuthResult{
-		Token: token,
-		User:  user,
+	return &model.RefreshResult{
+		AccessToken:          accessToken,
+		AccessTokenExpiresAt: expireAt,
 	}, nil
 }
 
-func (s *Service) Me(ctx context.Context, token string) (User, error) {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return User{}, ErrUnauthorized
+func (s *Service) Me(ctx context.Context, userID int64) (model.User, error) {
+	if userID == 0 {
+		return model.User{}, ErrUnauthorized
 	}
-
-	userID, err := s.store.FindSessionUserID(ctx, token)
-	if err != nil {
-		return User{}, err
-	}
-
 	return s.store.FindUserByID(ctx, userID)
+}
+
+func (s *Service) issueTokens(ctx context.Context, user model.User) (*model.AuthResult, error) {
+	accessToken, accessExpireAt, err := s.issueAccessToken(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	refreshToken, err := randomToken()
+	if err != nil {
+		return nil, err
+	}
+	refreshExpireAt := time.Now().Add(s.refreshTTL)
+	if err := s.store.SaveRefreshToken(ctx, refreshToken, user.ID, s.refreshTTL); err != nil {
+		return nil, err
+	}
+
+	return &model.AuthResult{
+		AccessToken:           accessToken,
+		AccessTokenExpiresAt:  accessExpireAt,
+		RefreshToken:          refreshToken,
+		RefreshTokenExpiresAt: refreshExpireAt,
+		User:                  user,
+	}, nil
+}
+
+func (s *Service) issueAccessToken(ctx context.Context, userID int64) (string, time.Time, error) {
+	accessToken, err := randomToken()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	expireAt := time.Now().Add(s.accessTTL)
+	if err := s.store.SaveAccessToken(ctx, accessToken, userID, s.accessTTL); err != nil {
+		return "", time.Time{}, err
+	}
+	return accessToken, expireAt, nil
 }
 
 func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
-func generateToken() (string, error) {
-	token := make([]byte, 32)
-	if _, err := rand.Read(token); err != nil {
+func randomToken() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
-
-	return hex.EncodeToString(token), nil
+	return hex.EncodeToString(raw), nil
 }

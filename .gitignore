@@ -11,6 +11,7 @@ bin/
 *.test
 *.out
 *.log
+uploads/
 .env
 .env.local
 .env.*.local

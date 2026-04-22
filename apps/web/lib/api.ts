@@ -1,110 +1,231 @@
-export type HealthCheck = {
-  ok: boolean;
-  message: string;
-};
+import type {
+  AuthResponse,
+  AuthUser,
+  FeedResponse,
+  PreferenceMode,
+  QuoteSource,
+  RefreshResponse,
+  VoiceUploadResult,
+} from "./types";
 
-export type User = {
-  id: number;
-  name: string;
-  email: string;
-  created_at: string;
-};
+const API_BASE = `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080"}/api/v1`;
 
-export type HealthResponse = {
-  status: "ok" | "degraded";
-  service: string;
-  checks: {
-    mysql: HealthCheck;
-    redis: HealthCheck;
-  };
-};
-
-const DEFAULT_API_BASE_URL = "http://localhost:8080";
-
-export function getApiBaseUrl() {
-  return process.env.NEXT_PUBLIC_API_BASE_URL ?? DEFAULT_API_BASE_URL;
-}
-
-export async function fetchHealth(): Promise<{
-  data: HealthResponse | null;
-  error: string | null;
-}> {
-  const baseUrl = getApiBaseUrl();
-
-  try {
-    const response = await fetch(`${baseUrl}/api/health`, {
-      cache: "no-store",
-    });
-    const text = await response.text();
-    const data = text ? (JSON.parse(text) as HealthResponse) : null;
-
-    if (!response.ok) {
-      return {
-        data,
-        error:
-          data?.status === "degraded"
-            ? "API dependencies are unavailable"
-            : `API request failed with status ${response.status}`,
-      };
-    }
-
-    return { data, error: null };
-  } catch (error) {
-    return {
-      data: null,
-      error: error instanceof Error ? error.message : "Unknown error",
-    };
+async function call<T>(
+  path: string,
+  init: RequestInit = {},
+  token?: string,
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Content-Type") && init.body) {
+    headers.set("Content-Type", "application/json");
   }
-}
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
 
-type AuthPayload = {
-  name?: string;
-  email: string;
-  password: string;
-};
-
-export type AuthResponse = {
-  token: string;
-  user: User;
-};
-
-export async function postAuth(
-  path: "/api/auth/register" | "/api/auth/login",
-  payload: AuthPayload,
-): Promise<AuthResponse> {
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
   });
-
-  const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
-
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(
-      typeof data?.error === "string" ? data.error : "Authentication failed",
-    );
+    throw new Error(data.error ?? "request failed");
   }
-
-  return data as AuthResponse;
+  return data as T;
 }
 
-export async function fetchCurrentUser(token: string): Promise<User> {
-  const response = await fetch(`${getApiBaseUrl()}/api/auth/me`, {
+export async function register(
+  email: string,
+  password: string,
+  nickname: string,
+): Promise<AuthResponse> {
+  return call<AuthResponse>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ email, password, nickname }),
+  });
+}
+
+export async function login(
+  email: string,
+  password: string,
+): Promise<AuthResponse> {
+  return call<AuthResponse>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function refresh(
+  refreshToken: string,
+): Promise<RefreshResponse> {
+  return call<RefreshResponse>("/auth/refresh", {
+    method: "POST",
+    body: JSON.stringify({ refreshToken }),
+  });
+}
+
+export async function loadMe(token: string): Promise<{ user: AuthUser }> {
+  return call<{ user: AuthUser }>("/auth/me", {}, token);
+}
+
+export async function updatePreference(
+  mode: PreferenceMode,
+  token: string,
+): Promise<{ preferenceMode: PreferenceMode }> {
+  return call<{ preferenceMode: PreferenceMode }>(
+    "/users/me/preference-mode",
+    {
+      method: "PATCH",
+      body: JSON.stringify({ preferenceMode: mode }),
+    },
+    token,
+  );
+}
+
+export async function loadPublicFeed(
+  cursor: string,
+): Promise<FeedResponse> {
+  const query = new URLSearchParams({ mode: "multi", limit: "10" });
+  if (cursor) {
+    query.set("cursor", cursor);
+  }
+  return call<FeedResponse>(`/feed/public?${query.toString()}`);
+}
+
+export async function loadPrivateFeed(
+  cursor: string,
+  token: string,
+): Promise<FeedResponse> {
+  const query = new URLSearchParams({ mode: "single", limit: "10" });
+  if (cursor) {
+    query.set("cursor", cursor);
+  }
+  return call<FeedResponse>(`/feed/private?${query.toString()}`, {}, token);
+}
+
+export async function createQuote(
+  content: string,
+  visibility: "public" | "private",
+  token: string,
+): Promise<void> {
+  await call("/quotes", {
+    method: "POST",
+    body: JSON.stringify({ content, visibility }),
+  }, token);
+}
+
+export async function likeQuote(
+  quoteId: number,
+  source: QuoteSource,
+  token: string,
+): Promise<void> {
+  await call(`/quotes/${quoteId}/like`, {
+    method: "POST",
+    body: JSON.stringify({ source }),
+  }, token);
+}
+
+export async function favoriteQuote(
+  quoteId: number,
+  source: QuoteSource,
+  token: string,
+): Promise<void> {
+  await call(`/quotes/${quoteId}/favorite`, {
+    method: "POST",
+    body: JSON.stringify({ source }),
+  }, token);
+}
+
+export async function createTextComment(
+  quoteId: number,
+  source: QuoteSource,
+  text: string,
+  token: string,
+): Promise<void> {
+  await call(`/quotes/${quoteId}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ source, text }),
+  }, token);
+}
+
+export async function issueVoiceUploadURL(
+  durationSec: number,
+  sizeBytes: number,
+  token: string,
+): Promise<VoiceUploadResult> {
+  return call<VoiceUploadResult>("/comments/voice/upload-url", {
+    method: "POST",
+    body: JSON.stringify({ durationSec, sizeBytes }),
+  }, token);
+}
+
+export async function uploadVoice(
+  uploadUrl: string,
+  blob: Blob,
+  token: string,
+): Promise<void> {
+  const response = await fetch(uploadUrl, {
+    method: "PUT",
     headers: {
       Authorization: `Bearer ${token}`,
+      "Content-Type": "audio/webm",
     },
+    body: blob,
   });
-
-  const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
-
   if (!response.ok) {
-    throw new Error(typeof data?.error === "string" ? data.error : "Unauthorized");
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error ?? "voice upload failed");
   }
+}
 
-  return data.user as User;
+export async function createVoiceComment(
+  quoteId: number,
+  source: QuoteSource,
+  voiceUrl: string,
+  voiceDurationSec: number,
+  voiceSizeBytes: number,
+  token: string,
+): Promise<void> {
+  await call(`/quotes/${quoteId}/comments`, {
+    method: "POST",
+    body: JSON.stringify({
+      source,
+      voiceUrl,
+      voiceDurationSec,
+      voiceSizeBytes,
+    }),
+  }, token);
+}
+
+export async function createReport(
+  targetType: string,
+  targetSource: QuoteSource,
+  targetId: number,
+  reason: string,
+  token: string,
+): Promise<void> {
+  await call("/reports", {
+    method: "POST",
+    body: JSON.stringify({ targetType, targetSource, targetId, reason }),
+  }, token);
+}
+
+export async function importSystemQuotes(
+  quotes: Array<{ content: string; category: string }>,
+  token: string,
+): Promise<void> {
+  await call("/admin/system-quotes/import", {
+    method: "POST",
+    body: JSON.stringify({ quotes }),
+  }, token);
+}
+
+export async function addKeywords(
+  keywords: string[],
+  token: string,
+): Promise<void> {
+  await call("/admin/moderation/keywords", {
+    method: "POST",
+    body: JSON.stringify({ keywords }),
+  }, token);
 }

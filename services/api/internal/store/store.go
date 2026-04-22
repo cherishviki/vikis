@@ -6,12 +6,15 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
+
+	"vikings/services/api/internal/model"
 )
 
 //go:embed schema.sql
@@ -20,6 +23,62 @@ var schemaFS embed.FS
 type Store struct {
 	mysql *sql.DB
 	redis *redis.Client
+}
+
+var ErrSessionNotFound = errors.New("session not found")
+
+type UserRecord struct {
+	ID             int64
+	Email          string
+	PasswordHash   string
+	Nickname       string
+	PreferenceMode string
+	IsAdmin        bool
+	CreatedAt      time.Time
+}
+
+type UserQuoteRecord struct {
+	ID         int64
+	UserID     int64
+	Content    string
+	Visibility string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type SystemQuoteRecord struct {
+	ID        int64
+	Content   string
+	Category  string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type FavoriteRef struct {
+	QuoteSource string
+	QuoteID     int64
+}
+
+type CommentRecord struct {
+	ID               int64     `json:"id"`
+	UserID           int64     `json:"userId"`
+	QuoteSource      string    `json:"quoteSource"`
+	QuoteID          int64     `json:"quoteId"`
+	Text             *string   `json:"text,omitempty"`
+	VoiceURL         *string   `json:"voiceUrl,omitempty"`
+	VoiceDurationSec *int      `json:"voiceDurationSec,omitempty"`
+	VoiceSizeBytes   *int64    `json:"voiceSizeBytes,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
+}
+
+type ReportRecord struct {
+	ReporterID   int64
+	TargetType   string
+	TargetSource string
+	TargetID     int64
+	Reason       string
+	Status       string
 }
 
 func New(mysqlDSN string, redisAddr string, redisPassword string, redisDB int) (*Store, error) {
@@ -78,86 +137,123 @@ func (s *Store) CheckRedis(ctx context.Context) error {
 	return s.redis.Ping(ctx).Err()
 }
 
-func (s *Store) CreateUser(ctx context.Context, name string, email string, passwordHash string) (UserRecord, error) {
+func (s *Store) Redis() *redis.Client {
+	return s.redis
+}
+
+func (s *Store) CreateUser(ctx context.Context, email string, passwordHash string, nickname string) (model.User, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	result, err := s.mysql.ExecContext(
-		ctx,
-		`INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)`,
-		name,
-		email,
-		passwordHash,
-	)
+	count, err := s.CountUsers(ctx)
+	if err != nil {
+		return model.User{}, err
+	}
+	isAdmin := count == 0
+	now := time.Now()
+	columns, err := s.columnsForTable(ctx, "users")
+	if err != nil {
+		return model.User{}, err
+	}
+
+	query := `INSERT INTO users (email, password_hash, nickname, preference_mode, is_admin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+	args := []any{email, passwordHash, nickname, model.PreferenceMulti, isAdmin, now, now}
+	if _, ok := columns["name"]; ok {
+		query = `INSERT INTO users (email, password_hash, nickname, preference_mode, is_admin, created_at, updated_at, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+		args = append(args, nickname)
+	}
+
+	result, err := s.mysql.ExecContext(ctx, query, args...)
 	if err != nil {
 		if isDuplicateEntry(err) {
-			return UserRecord{}, ErrDuplicateEmail
+			return model.User{}, errors.New("email already exists")
 		}
-		return UserRecord{}, err
+		return model.User{}, err
 	}
 
 	userID, err := result.LastInsertId()
 	if err != nil {
-		return UserRecord{}, err
+		return model.User{}, err
 	}
 
 	return s.FindUserByID(ctx, userID)
 }
 
-func (s *Store) FindUserByEmail(ctx context.Context, email string) (UserRecord, string, error) {
+func (s *Store) CountUsers(ctx context.Context) (int64, error) {
+	var count int64
+	err := s.mysql.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&count)
+	return count, err
+}
+
+func (s *Store) FindUserWithPasswordByEmail(ctx context.Context, email string) (model.User, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	const query = `
-SELECT id, name, email, password_hash, created_at
+SELECT id, email, password_hash, nickname, preference_mode, is_admin, created_at
 FROM users
 WHERE email = ?
 LIMIT 1`
 
-	var user UserRecord
+	var user model.User
 	var passwordHash string
+	var isAdmin bool
 	err := s.mysql.QueryRowContext(ctx, query, email).Scan(
 		&user.ID,
-		&user.Name,
 		&user.Email,
 		&passwordHash,
+		&user.Nickname,
+		&user.PreferenceMode,
+		&isAdmin,
 		&user.CreatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return UserRecord{}, "", ErrUserNotFound
+			return model.User{}, "", errors.New("user not found")
 		}
-		return UserRecord{}, "", err
+		return model.User{}, "", err
 	}
+	user.IsAdmin = isAdmin
 
 	return user, passwordHash, nil
 }
 
-func (s *Store) FindUserByID(ctx context.Context, id int64) (UserRecord, error) {
+func (s *Store) FindUserByID(ctx context.Context, id int64) (model.User, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
 	const query = `
-SELECT id, name, email, created_at
+SELECT id, email, nickname, preference_mode, is_admin, created_at
 FROM users
 WHERE id = ?
 LIMIT 1`
 
-	var user UserRecord
+	var user model.User
+	var isAdmin bool
 	err := s.mysql.QueryRowContext(ctx, query, id).Scan(
 		&user.ID,
-		&user.Name,
 		&user.Email,
+		&user.Nickname,
+		&user.PreferenceMode,
+		&isAdmin,
 		&user.CreatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return UserRecord{}, ErrUserNotFound
+			return model.User{}, errors.New("user not found")
 		}
-		return UserRecord{}, err
+		return model.User{}, err
 	}
+	user.IsAdmin = isAdmin
 
 	return user, nil
+}
+
+func (s *Store) UpdatePreferenceMode(ctx context.Context, userID int64, mode string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err := s.mysql.ExecContext(ctx, `UPDATE users SET preference_mode = ?, updated_at = ? WHERE id = ?`, mode, time.Now(), userID)
+	return err
 }
 
 func (s *Store) SaveSession(ctx context.Context, token string, userID int64, ttl time.Duration) error {
@@ -187,9 +283,285 @@ func (s *Store) FindSessionUserID(ctx context.Context, token string) (int64, err
 	return userID, nil
 }
 
+func (s *Store) SaveAccessToken(ctx context.Context, token string, userID int64, ttl time.Duration) error {
+	return s.SaveSession(ctx, "access:"+token, userID, ttl)
+}
+
+func (s *Store) SaveRefreshToken(ctx context.Context, token string, userID int64, ttl time.Duration) error {
+	return s.SaveSession(ctx, "refresh:"+token, userID, ttl)
+}
+
+func (s *Store) FindUserIDByAccessToken(ctx context.Context, token string) (int64, error) {
+	return s.FindSessionUserID(ctx, "access:"+token)
+}
+
+func (s *Store) FindUserIDByRefreshToken(ctx context.Context, token string) (int64, error) {
+	return s.FindSessionUserID(ctx, "refresh:"+token)
+}
+
+func (s *Store) CreateUserQuote(ctx context.Context, userID int64, content string, visibility string) (UserQuoteRecord, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	now := time.Now()
+	result, err := s.mysql.ExecContext(ctx, `INSERT INTO user_quotes (user_id, content, visibility, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, userID, content, visibility, now, now)
+	if err != nil {
+		return UserQuoteRecord{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return UserQuoteRecord{}, err
+	}
+	return s.GetUserQuoteByID(ctx, id)
+}
+
+func (s *Store) CreateSystemQuotes(ctx context.Context, quotes []SystemQuoteRecord) error {
+	if len(quotes) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tx, err := s.mysql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, quote := range quotes {
+		category := quote.Category
+		if category == "" {
+			category = "general"
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO system_quotes (content, category, created_at, updated_at) VALUES (?, ?, ?, ?)`, quote.Content, category, now, now); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ListPublicUserQuotes(ctx context.Context, offset int, limit int) ([]UserQuoteRecord, error) {
+	return s.listUserQuotes(ctx, `SELECT id, user_id, content, visibility, created_at, updated_at FROM user_quotes WHERE visibility = ? ORDER BY id DESC LIMIT ? OFFSET ?`, model.VisibilityPublic, limit, offset)
+}
+
+func (s *Store) ListSystemQuotes(ctx context.Context, offset int, limit int) ([]SystemQuoteRecord, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, err := s.mysql.QueryContext(ctx, `SELECT id, content, category, created_at, updated_at FROM system_quotes ORDER BY id DESC LIMIT ? OFFSET ?`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []SystemQuoteRecord
+	for rows.Next() {
+		var row SystemQuoteRecord
+		if err := rows.Scan(&row.ID, &row.Content, &row.Category, &row.CreatedAt, &row.UpdatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) ListUserQuotesByUser(ctx context.Context, userID int64, offset int, limit int) ([]UserQuoteRecord, error) {
+	return s.listUserQuotes(ctx, `SELECT id, user_id, content, visibility, created_at, updated_at FROM user_quotes WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?`, userID, limit, offset)
+}
+
+func (s *Store) listUserQuotes(ctx context.Context, query string, args ...any) ([]UserQuoteRecord, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, err := s.mysql.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []UserQuoteRecord
+	for rows.Next() {
+		var row UserQuoteRecord
+		if err := rows.Scan(&row.ID, &row.UserID, &row.Content, &row.Visibility, &row.CreatedAt, &row.UpdatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) GetUserQuoteByID(ctx context.Context, quoteID int64) (UserQuoteRecord, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var row UserQuoteRecord
+	err := s.mysql.QueryRowContext(ctx, `SELECT id, user_id, content, visibility, created_at, updated_at FROM user_quotes WHERE id = ? LIMIT 1`, quoteID).Scan(
+		&row.ID, &row.UserID, &row.Content, &row.Visibility, &row.CreatedAt, &row.UpdatedAt,
+	)
+	return row, err
+}
+
+func (s *Store) GetSystemQuoteByID(ctx context.Context, quoteID int64) (SystemQuoteRecord, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var row SystemQuoteRecord
+	err := s.mysql.QueryRowContext(ctx, `SELECT id, content, category, created_at, updated_at FROM system_quotes WHERE id = ? LIMIT 1`, quoteID).Scan(
+		&row.ID, &row.Content, &row.Category, &row.CreatedAt, &row.UpdatedAt,
+	)
+	return row, err
+}
+
+func (s *Store) GetUserQuotesByIDs(ctx context.Context, ids []int64) ([]UserQuoteRecord, error) {
+	return s.getUserQuotesByIDs(ctx, ids)
+}
+
+func (s *Store) GetSystemQuotesByIDs(ctx context.Context, ids []int64) ([]SystemQuoteRecord, error) {
+	if len(ids) == 0 {
+		return []SystemQuoteRecord{}, nil
+	}
+	query, args := buildInQuery(`SELECT id, content, category, created_at, updated_at FROM system_quotes WHERE id IN (?)`, ids)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, err := s.mysql.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []SystemQuoteRecord
+	for rows.Next() {
+		var row SystemQuoteRecord
+		if err := rows.Scan(&row.ID, &row.Content, &row.Category, &row.CreatedAt, &row.UpdatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) getUserQuotesByIDs(ctx context.Context, ids []int64) ([]UserQuoteRecord, error) {
+	if len(ids) == 0 {
+		return []UserQuoteRecord{}, nil
+	}
+	query, args := buildInQuery(`SELECT id, user_id, content, visibility, created_at, updated_at FROM user_quotes WHERE id IN (?)`, ids)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, err := s.mysql.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []UserQuoteRecord
+	for rows.Next() {
+		var row UserQuoteRecord
+		if err := rows.Scan(&row.ID, &row.UserID, &row.Content, &row.Visibility, &row.CreatedAt, &row.UpdatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) AddLike(ctx context.Context, userID int64, source string, quoteID int64) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err := s.mysql.ExecContext(ctx, `INSERT IGNORE INTO quote_likes (user_id, quote_source, quote_id, created_at) VALUES (?, ?, ?, ?)`, userID, source, quoteID, time.Now())
+	return err
+}
+
+func (s *Store) AddFavorite(ctx context.Context, userID int64, source string, quoteID int64) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err := s.mysql.ExecContext(ctx, `INSERT IGNORE INTO quote_favorites (user_id, quote_source, quote_id, created_at) VALUES (?, ?, ?, ?)`, userID, source, quoteID, time.Now())
+	return err
+}
+
+func (s *Store) ListFavoritesByUser(ctx context.Context, userID int64, offset int, limit int) ([]FavoriteRef, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, err := s.mysql.QueryContext(ctx, `SELECT quote_source, quote_id FROM quote_favorites WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?`, userID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []FavoriteRef
+	for rows.Next() {
+		var row FavoriteRef
+		if err := rows.Scan(&row.QuoteSource, &row.QuoteID); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) CreateComment(ctx context.Context, comment CommentRecord) (CommentRecord, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	now := time.Now()
+	result, err := s.mysql.ExecContext(ctx, `INSERT INTO quote_comments (user_id, quote_source, quote_id, text, voice_url, voice_duration_sec, voice_size_bytes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		comment.UserID, comment.QuoteSource, comment.QuoteID, comment.Text, comment.VoiceURL, comment.VoiceDurationSec, comment.VoiceSizeBytes, now, now)
+	if err != nil {
+		return CommentRecord{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return CommentRecord{}, err
+	}
+	comment.ID = id
+	comment.CreatedAt = now
+	comment.UpdatedAt = now
+	return comment, nil
+}
+
+func (s *Store) ListKeywords(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, err := s.mysql.QueryContext(ctx, `SELECT keyword FROM moderation_keywords ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []string
+	for rows.Next() {
+		var keyword string
+		if err := rows.Scan(&keyword); err != nil {
+			return nil, err
+		}
+		result = append(result, keyword)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) AddKeywords(ctx context.Context, keywords []string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tx, err := s.mysql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, keyword := range keywords {
+		keyword = strings.TrimSpace(keyword)
+		if keyword == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT IGNORE INTO moderation_keywords (keyword, created_at) VALUES (?, ?)`, keyword, now); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) CreateReport(ctx context.Context, report ReportRecord) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err := s.mysql.ExecContext(ctx, `INSERT INTO reports (reporter_id, target_type, target_source, target_id, reason, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		report.ReporterID, report.TargetType, report.TargetSource, report.TargetID, report.Reason, report.Status, time.Now(), time.Now(),
+	)
+	return err
+}
+
 func (s *Store) ensureSchema(ctx context.Context) error {
 	if err := s.CheckMySQL(ctx); err != nil {
 		return fmt.Errorf("ping mysql: %w", err)
+	}
+
+	if err := s.ensureUserColumns(ctx); err != nil {
+		return fmt.Errorf("apply migration: %w", err)
 	}
 
 	schema, err := schemaFS.ReadFile("schema.sql")
@@ -197,8 +569,10 @@ func (s *Store) ensureSchema(ctx context.Context) error {
 		return err
 	}
 
-	if _, err := s.mysql.ExecContext(ctx, string(schema)); err != nil {
-		return fmt.Errorf("apply schema: %w", err)
+	for _, statement := range splitStatements(string(schema)) {
+		if _, err := s.mysql.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("apply schema: %w", err)
+		}
 	}
 
 	return nil
@@ -210,4 +584,97 @@ func sessionKey(token string) string {
 
 func isDuplicateEntry(err error) bool {
 	return strings.Contains(err.Error(), "Duplicate entry")
+}
+
+func buildInQuery(base string, ids []int64) (string, []any) {
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	placeholders := make([]string, 0, len(ids))
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		placeholders = append(placeholders, "?")
+		args = append(args, id)
+	}
+	return strings.Replace(base, "(?)", "("+strings.Join(placeholders, ",")+")", 1), args
+}
+
+func splitStatements(schema string) []string {
+	raw := strings.Split(schema, ";")
+	statements := make([]string, 0, len(raw))
+	for _, statement := range raw {
+		trimmed := strings.TrimSpace(statement)
+		if trimmed == "" {
+			continue
+		}
+		statements = append(statements, trimmed)
+	}
+	return statements
+}
+
+func migrationStatements() []string {
+	return nil
+}
+
+func (s *Store) ensureUserColumns(ctx context.Context) error {
+	exists, err := s.tableExists(ctx, "users")
+	if err != nil || !exists {
+		return err
+	}
+
+	columns, err := s.columnsForTable(ctx, "users")
+	if err != nil {
+		return err
+	}
+
+	if _, ok := columns["nickname"]; !ok {
+		if _, err := s.mysql.ExecContext(ctx, `ALTER TABLE users ADD COLUMN nickname VARCHAR(64) NULL AFTER password_hash`); err != nil {
+			return err
+		}
+	}
+	if _, ok := columns["preference_mode"]; !ok {
+		if _, err := s.mysql.ExecContext(ctx, `ALTER TABLE users ADD COLUMN preference_mode VARCHAR(16) NOT NULL DEFAULT 'multi' AFTER nickname`); err != nil {
+			return err
+		}
+	}
+	if _, ok := columns["is_admin"]; !ok {
+		if _, err := s.mysql.ExecContext(ctx, `ALTER TABLE users ADD COLUMN is_admin TINYINT(1) NOT NULL DEFAULT 0 AFTER preference_mode`); err != nil {
+			return err
+		}
+	}
+	if _, err := s.mysql.ExecContext(ctx, `UPDATE users SET nickname = COALESCE(NULLIF(nickname, ''), name, CONCAT('user-', id))`); err != nil {
+		return err
+	}
+	if _, err := s.mysql.ExecContext(ctx, `ALTER TABLE users MODIFY COLUMN nickname VARCHAR(64) NOT NULL`); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) tableExists(ctx context.Context, table string) (bool, error) {
+	var count int
+	err := s.mysql.QueryRowContext(ctx, `
+SELECT COUNT(*)
+FROM information_schema.tables
+WHERE table_schema = DATABASE() AND table_name = ?`, table).Scan(&count)
+	return count > 0, err
+}
+
+func (s *Store) columnsForTable(ctx context.Context, table string) (map[string]struct{}, error) {
+	rows, err := s.mysql.QueryContext(ctx, `
+SELECT column_name
+FROM information_schema.columns
+WHERE table_schema = DATABASE() AND table_name = ?`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[string]struct{})
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			return nil, err
+		}
+		result[column] = struct{}{}
+	}
+	return result, rows.Err()
 }

@@ -45,11 +45,14 @@ npm run dev
 ### 后端
 
 - `APP_PORT`
+- `APP_BASE_URL`
 - `MYSQL_DSN`
 - `REDIS_ADDR`
 - `REDIS_PASSWORD`
 - `REDIS_DB`
-- `SESSION_TTL_HOURS`
+- `ACCESS_TTL_HOURS`
+- `REFRESH_TTL_DAYS`
+- `UPLOAD_DIR`
 
 ## 健康检查
 
@@ -108,6 +111,31 @@ npm run dev
 ```text
 Authorization: Bearer <token>
 ```
+
+## 完整接口面
+
+- `GET /api/health`
+- `POST /api/v1/auth/register`
+- `POST /api/v1/auth/login`
+- `POST /api/v1/auth/refresh`
+- `GET /api/v1/feed/public`
+- `GET /api/v1/feed/private`
+- `PATCH /api/v1/users/me/preference-mode`
+- `POST /api/v1/quotes`
+- `POST /api/v1/quotes/:quoteId/like`
+- `POST /api/v1/quotes/:quoteId/favorite`
+- `POST /api/v1/quotes/:quoteId/comments`
+- `POST /api/v1/comments/voice/upload-url`
+- `PUT /api/v1/uploads/:objectKey`
+- `POST /api/v1/reports`
+- `POST /api/v1/admin/system-quotes/import`
+- `POST /api/v1/admin/moderation/keywords`
+
+## 说明
+
+- 新数据库中的首个注册用户会被标记为管理员
+- 如果 `vikings` 库里已经有旧骨架版本的 `users` 表，服务启动时会自动补列并兼容旧结构
+- 本地语音文件默认写入 `services/api/uploads` 相对路径下
 
 ## 默认本地连接
 

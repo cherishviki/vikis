@@ -1,14 +1,14 @@
 package main
 
 import (
-	"context"
 	"log"
 	"time"
 
-	apihttp "vikings/services/api/internal/http"
-
 	"vikings/services/api/internal/auth"
 	"vikings/services/api/internal/config"
+	apihttp "vikings/services/api/internal/http"
+	"vikings/services/api/internal/middleware"
+	"vikings/services/api/internal/service"
 	"vikings/services/api/internal/store"
 )
 
@@ -25,34 +25,16 @@ func main() {
 		}
 	}()
 
-	router := apihttp.NewRouter(&authStoreAdapter{store: dataStore}, dataStore, cfg.SessionTTL)
+	authService := auth.NewService(dataStore, time.Duration(cfg.AccessTTLHours)*time.Hour, time.Duration(cfg.RefreshTTLDays)*24*time.Hour)
+	feedService := service.NewFeedService(dataStore)
+	moderationService := service.NewModerationService(dataStore)
+	quoteService := service.NewQuoteService(dataStore, moderationService, cfg.AppBaseURL)
+	api := apihttp.NewAPI(dataStore, authService, feedService, quoteService, moderationService, cfg.UploadDir)
+	authMiddleware := middleware.NewAuthMiddleware(dataStore)
+	router := apihttp.NewRouter(api, authMiddleware, cfg.UploadDir)
 
 	log.Printf("vikings api listening on :%s", cfg.AppPort)
 	if err := router.Run(":" + cfg.AppPort); err != nil {
 		log.Fatalf("run server: %v", err)
 	}
-}
-
-type authStoreAdapter struct {
-	store *store.Store
-}
-
-func (a *authStoreAdapter) CreateUser(ctx context.Context, name string, email string, passwordHash string) (auth.User, error) {
-	return a.store.CreateUserForAuth(ctx, name, email, passwordHash)
-}
-
-func (a *authStoreAdapter) FindUserByEmail(ctx context.Context, email string) (auth.User, string, error) {
-	return a.store.FindUserByEmailForAuth(ctx, email)
-}
-
-func (a *authStoreAdapter) FindUserByID(ctx context.Context, id int64) (auth.User, error) {
-	return a.store.FindUserByIDForAuth(ctx, id)
-}
-
-func (a *authStoreAdapter) SaveSession(ctx context.Context, token string, userID int64, ttl time.Duration) error {
-	return a.store.SaveSession(ctx, token, userID, ttl)
-}
-
-func (a *authStoreAdapter) FindSessionUserID(ctx context.Context, token string) (int64, error) {
-	return a.store.FindSessionUserIDForAuth(ctx, token)
 }
