@@ -66,7 +66,18 @@ python3 tools/scripts/check_env.py
 ## 接口
 
 - `GET /api/health`
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `GET /api/auth/me`
 
 接口会返回服务本身、MySQL、Redis 的连通状态；当依赖不可用时返回 `503`，并带上具体失败信息。
+
+当前已包含一个最小用户闭环：
+
+- 注册时创建 `users` 表记录
+- 登录后生成 Redis 会话令牌
+- 前端首页可直接完成注册、登录和当前用户状态读取
+
+用户表结构来自 [schema.sql](./services/api/internal/store/schema.sql)，服务启动时会自动执行 `CREATE TABLE IF NOT EXISTS`。
 
 更多说明见 [docs/setup.md](./docs/setup.md)。

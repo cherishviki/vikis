@@ -49,6 +49,7 @@ npm run dev
 - `REDIS_ADDR`
 - `REDIS_PASSWORD`
 - `REDIS_DB`
+- `SESSION_TTL_HOURS`
 
 ## 健康检查
 
@@ -72,6 +73,41 @@ npm run dev
 ```
 
 依赖异常时返回 `503`，并在 `checks` 中给出具体错误。
+
+## 用户接口
+
+### 注册
+
+`POST /api/auth/register`
+
+```json
+{
+  "name": "Astrid",
+  "email": "astrid@example.com",
+  "password": "password123"
+}
+```
+
+### 登录
+
+`POST /api/auth/login`
+
+```json
+{
+  "email": "astrid@example.com",
+  "password": "password123"
+}
+```
+
+### 获取当前用户
+
+`GET /api/auth/me`
+
+请求头：
+
+```text
+Authorization: Bearer <token>
+```
 
 ## 默认本地连接
 

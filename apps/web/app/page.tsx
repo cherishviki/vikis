@@ -1,3 +1,4 @@
+import { AuthPanel } from "./auth-panel";
 import { fetchHealth } from "../lib/api";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,8 @@ export default async function HomePage() {
           <div>接口：GET /api/health</div>
         </div>
       </section>
+
+      <AuthPanel />
     </main>
   );
 }

@@ -1,15 +1,19 @@
 package http
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-
-	"vikings/services/api/internal/store"
 )
 
 type HealthHandler struct {
-	store *store.Store
+	store healthStore
+}
+
+type healthStore interface {
+	CheckMySQL(ctx context.Context) error
+	CheckRedis(ctx context.Context) error
 }
 
 type dependencyStatus struct {
@@ -23,7 +27,7 @@ type healthResponse struct {
 	Checks  map[string]dependencyStatus `json:"checks"`
 }
 
-func NewHealthHandler(store *store.Store) *HealthHandler {
+func NewHealthHandler(store healthStore) *HealthHandler {
 	return &HealthHandler{store: store}
 }
 

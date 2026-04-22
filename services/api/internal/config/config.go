@@ -11,6 +11,7 @@ type Config struct {
 	RedisAddr     string
 	RedisPassword string
 	RedisDB       int
+	SessionTTL    int
 }
 
 func Load() Config {
@@ -20,6 +21,7 @@ func Load() Config {
 		RedisAddr:     envOrDefault("REDIS_ADDR", "127.0.0.1:6380"),
 		RedisPassword: envOrDefault("REDIS_PASSWORD", ""),
 		RedisDB:       intEnvOrDefault("REDIS_DB", 0),
+		SessionTTL:    intEnvOrDefault("SESSION_TTL_HOURS", 24),
 	}
 }
 
