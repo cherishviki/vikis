@@ -5,7 +5,6 @@
 - Node.js 24+
 - npm 11+
 - Go 1.22+
-- Python 3.12+
 - Docker / Docker Compose
 
 ## 启动顺序

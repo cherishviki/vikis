@@ -20,7 +20,6 @@ Vikings 是一个“信海”式鼓励短句阅读应用。用户可以在公开
 - 前端：TypeScript、Next.js、React
 - 后端：Go、Gin
 - 数据：MySQL、Redis
-- 脚本：Python
 - 本地基础设施：Docker Compose
 
 项目当前不引入 UI 组件库、CSS 框架、ORM、消息队列或对象存储，优先保持依赖简单。
@@ -56,7 +55,6 @@ Vikings/
 - Node.js 24+
 - npm 11+
 - Go 1.22+
-- Python 3.12+
 - Docker / Docker Compose
 
 ## 快速启动
@@ -125,12 +123,6 @@ npm run build
 ```bash
 cd services/api
 go run ./cmd/server
-```
-
-环境检查：
-
-```bash
-python3 tools/scripts/check_env.py
 ```
 
 健康检查：
