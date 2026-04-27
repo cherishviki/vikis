@@ -919,6 +919,8 @@ export function AppShell() {
     >
       <TopNav
         user={user}
+        items={items}
+        currentIndex={index}
         mode={mode}
         composeOpen={composeOpen}
         settingsOpen={settingsOpen}
@@ -944,6 +946,7 @@ export function AppShell() {
         }}
         onToggleAdmin={() => setAdminOpen((value) => !value)}
         onToggleUserMenu={() => setUserMenuOpen((value) => !value)}
+        onSelectItem={(itemIndex) => void shiftTo(itemIndex, itemIndex >= index ? "next" : "prev")}
         onLogout={clearSession}
       />
 
@@ -1001,7 +1004,6 @@ export function AppShell() {
         <div className={commentsOpen ? "stage-shell comments-layout" : "stage-shell"}>
           <ReaderStage
             current={current}
-            items={items}
             mode={mode}
             index={index}
             animPhase={animPhase}
@@ -1015,7 +1017,6 @@ export function AppShell() {
             onFavorite={() => void handleFavorite()}
             onToggleComments={toggleCommentsPanel}
             onNext={() => void onNext()}
-            onSelectItem={(itemIndex) => void shiftTo(itemIndex, itemIndex >= index ? "next" : "prev")}
           />
 
           <CommentsPanel

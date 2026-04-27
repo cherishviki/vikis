@@ -109,6 +109,8 @@ export function AuthSection({
 
 type TopNavProps = {
   user: AuthUser;
+  items: FeedItem[];
+  currentIndex: number;
   mode: PreferenceMode;
   composeOpen: boolean;
   settingsOpen: boolean;
@@ -126,11 +128,14 @@ type TopNavProps = {
   onToggleMusic: () => void;
   onToggleAdmin: () => void;
   onToggleUserMenu: () => void;
+  onSelectItem: (index: number) => void;
   onLogout: () => void;
 };
 
 export function TopNav({
   user,
+  items = [],
+  currentIndex,
   mode,
   composeOpen,
   settingsOpen,
@@ -148,17 +153,53 @@ export function TopNav({
   onToggleMusic,
   onToggleAdmin,
   onToggleUserMenu,
+  onSelectItem,
   onLogout,
 }: TopNavProps) {
+  const likedItems = items
+    .map((item, itemIndex) => ({ item, itemIndex }))
+    .filter(({ item }) => item.liked);
+  const favoritedItems = items
+    .map((item, itemIndex) => ({ item, itemIndex }))
+    .filter(({ item }) => item.favorited);
+
   return (
     <header className="overlay-top workbench-top">
-      <div className="top-cluster nav-identity">
+      <div className="top-cluster nav-identity nav-library">
         <div className="profile-badge" aria-hidden="true">
           {getDisplayInitial(user.nickname)}
         </div>
         <div className="identity-copy">
           <small>航海者</small>
           <strong>{user.nickname}</strong>
+        </div>
+        <span className="library-count" aria-label="喜欢和收藏总数">
+          {likedItems.length + favoritedItems.length}
+        </span>
+        <div className="library-pop" aria-label="我的喜欢和收藏">
+          <div className="library-pop-head">
+            <div>
+              <span>我的</span>
+              <strong>喜欢 / 收藏</strong>
+            </div>
+            <small>{likedItems.length + favoritedItems.length} 条</small>
+          </div>
+          <div className="library-pop-body">
+            <SavedMiniList
+              title="喜欢"
+              items={likedItems}
+              emptyText="还没有喜欢"
+              activeIndex={currentIndex}
+              onSelectItem={onSelectItem}
+            />
+            <SavedMiniList
+              title="收藏"
+              items={favoritedItems}
+              emptyText="还没有收藏"
+              activeIndex={currentIndex}
+              onSelectItem={onSelectItem}
+            />
+          </div>
         </div>
       </div>
 
@@ -508,7 +549,6 @@ export function WelcomeGuide({ onClose }: WelcomeGuideProps) {
 
 type ReaderStageProps = {
   current: FeedItem | undefined;
-  items: FeedItem[];
   mode: PreferenceMode;
   index: number;
   animPhase: string;
@@ -522,12 +562,10 @@ type ReaderStageProps = {
   onFavorite: () => void;
   onToggleComments: () => void;
   onNext: () => void;
-  onSelectItem: (index: number) => void;
 };
 
 export function ReaderStage({
   current,
-  items = [],
   mode,
   index,
   animPhase,
@@ -541,15 +579,7 @@ export function ReaderStage({
   onFavorite,
   onToggleComments,
   onNext,
-  onSelectItem,
 }: ReaderStageProps) {
-  const likedItems = items
-    .map((item, itemIndex) => ({ item, itemIndex }))
-    .filter(({ item }) => item.liked);
-  const favoritedItems = items
-    .map((item, itemIndex) => ({ item, itemIndex }))
-    .filter(({ item }) => item.favorited);
-
   return (
     <section className="stage-main">
       <div className="reading-stage">
@@ -621,25 +651,6 @@ export function ReaderStage({
               <span>{voiceDraft ? `语音草稿 ${voiceDraft.durationSec}s` : "向下继续翻到下一封"}</span>
             </div>
 
-            <div className="saved-rail" aria-label="我的喜欢和收藏">
-              <div className="saved-rail-head">
-                <span>我的</span>
-                <strong>喜欢 / 收藏</strong>
-              </div>
-              <SavedMiniList
-                title="喜欢"
-                items={likedItems}
-                emptyText="还没有喜欢"
-                onSelectItem={onSelectItem}
-              />
-              <SavedMiniList
-                title="收藏"
-                items={favoritedItems}
-                emptyText="还没有收藏"
-                onSelectItem={onSelectItem}
-              />
-            </div>
-
             <button type="button" className="action-next" onClick={onNext} disabled={!current}>
               下一封
             </button>
@@ -654,32 +665,34 @@ function SavedMiniList({
   title,
   items,
   emptyText,
+  activeIndex,
   onSelectItem,
 }: {
   title: string;
   items: Array<{ item: FeedItem; itemIndex: number }>;
   emptyText: string;
+  activeIndex?: number;
   onSelectItem: (index: number) => void;
 }) {
-  const visibleItems = items.slice(0, 3);
-
   return (
     <div className="saved-mini-list">
       <div className="saved-mini-title">
         <span>{title}</span>
         <small>{items.length}</small>
       </div>
-      {visibleItems.length > 0 ? (
-        visibleItems.map(({ item, itemIndex }) => (
-          <button
-            key={`${title}-${item.source}-${item.quoteId}`}
-            type="button"
-            className="saved-mini-item"
-            onClick={() => onSelectItem(itemIndex)}
-          >
-            {getReadableQuoteContent(item.content)}
-          </button>
-        ))
+      {items.length > 0 ? (
+        <div className="saved-mini-scroll">
+          {items.map(({ item, itemIndex }) => (
+            <button
+              key={`${title}-${item.source}-${item.quoteId}`}
+              type="button"
+              className={activeIndex === itemIndex ? "saved-mini-item is-active" : "saved-mini-item"}
+              onClick={() => onSelectItem(itemIndex)}
+            >
+              {getReadableQuoteContent(item.content)}
+            </button>
+          ))}
+        </div>
       ) : (
         <p>{emptyText}</p>
       )}
