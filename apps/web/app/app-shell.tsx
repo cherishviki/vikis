@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import type { CSSProperties, FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   addKeywords,
@@ -11,7 +12,9 @@ import {
   favoriteQuote,
   importSystemQuotes,
   issueVoiceUploadURL,
+  likeComment,
   likeQuote,
+  loadComments,
   loadMe,
   loadPrivateFeed,
   loadPublicFeed,
@@ -21,17 +24,41 @@ import {
   updatePreference,
   uploadVoice,
 } from "../lib/api";
-import type { AuthUser, FeedItem, PreferenceMode } from "../lib/types";
+import type { AuthUser, FeedItem, PreferenceMode, QuoteComment } from "../lib/types";
+import {
+  AdminPanel,
+  AuthSection,
+  CommentsPanel,
+  ComposePanel,
+  MusicPanel,
+  ReaderStage,
+  ReportControl,
+  SettingsPanel,
+  TopNav,
+  WelcomeGuide,
+} from "./ui/app-sections";
+import { THEME_PRESETS, type ThemePresetID } from "./ui/theme";
 
 const ACCESS_TOKEN_KEY = "vikings_access_token";
 const REFRESH_TOKEN_KEY = "vikings_refresh_token";
+const THEME_PRESET_KEY = "vikings_theme_preset";
+const SOUND_ENABLED_KEY = "vikings_sound_enabled";
 const WHEEL_GAP_MS = 320;
 const FLY_OUT_MS = 420;
 const OPEN_IN_MS = 520;
+const COMMENTS_PAGE_SIZE = 12;
+const COMMENTS_POLL_MS = 5000;
+
+const SWIPE_VARIANTS = ["fold", "tilt", "drift", "flip"] as const;
+
+type SwipeVariant = (typeof SWIPE_VARIANTS)[number];
+type SwipeDirection = "next" | "prev";
+type AnimPhase = "idle" | "out" | "in";
 
 export function AppShell() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [welcomeGuideOpen, setWelcomeGuideOpen] = useState(false);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -46,15 +73,25 @@ export function AppShell() {
   const [cursor, setCursor] = useState("");
   const [items, setItems] = useState<FeedItem[]>([]);
   const [index, setIndex] = useState(0);
-  const [animState, setAnimState] =
-    useState<"idle" | "fly-out" | "open-in">("open-in");
+  const [animPhase, setAnimPhase] = useState<AnimPhase>("in");
+  const [animDirection, setAnimDirection] = useState<SwipeDirection>("next");
+  const [animVariant, setAnimVariant] = useState<SwipeVariant>("fold");
 
   const [newQuote, setNewQuote] = useState("");
-  const [newComment, setNewComment] = useState("");
   const [reportReason, setReportReason] = useState("");
+  const [reportOpen, setReportOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [comments, setComments] = useState<QuoteComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsLoadingMore, setCommentsLoadingMore] = useState(false);
+  const [commentsCursor, setCommentsCursor] = useState("");
+  const [commentText, setCommentText] = useState("");
   const [visibility, setVisibility] = useState<"public" | "private">("public");
   const [composeOpen, setComposeOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [musicOpen, setMusicOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [voiceDraft, setVoiceDraft] = useState<{
     publicUrl: string;
@@ -63,6 +100,10 @@ export function AppShell() {
   } | null>(null);
   const [systemQuotesInput, setSystemQuotesInput] = useState("");
   const [keywordInput, setKeywordInput] = useState("");
+  const [themePresetID, setThemePresetID] = useState<ThemePresetID>("amber");
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState<"" | "like" | "favorite" | "comment">("");
 
   const lastWheelTs = useRef(0);
   const touchStartY = useRef<number | null>(null);
@@ -71,18 +112,59 @@ export function AppShell() {
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recordStartRef = useRef(0);
+  const lastVariantRef = useRef<SwipeVariant>("fold");
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const commentsListRef = useRef<HTMLDivElement | null>(null);
+  const composeTriggerRef = useRef<HTMLDivElement | null>(null);
+  const composeWrapRef = useRef<HTMLDivElement | null>(null);
+  const settingsTriggerRef = useRef<HTMLDivElement | null>(null);
+  const settingsWrapRef = useRef<HTMLDivElement | null>(null);
+  const musicTriggerRef = useRef<HTMLDivElement | null>(null);
+  const musicWrapRef = useRef<HTMLDivElement | null>(null);
+  const adminTriggerRef = useRef<HTMLDivElement | null>(null);
+  const adminWrapRef = useRef<HTMLDivElement | null>(null);
+  const commentsTriggerRef = useRef<HTMLDivElement | null>(null);
+  const commentsWrapRef = useRef<HTMLDivElement | null>(null);
+  const reportWrapRef = useRef<HTMLDivElement | null>(null);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
 
   const current = items[index];
+  const activeTheme =
+    THEME_PRESETS.find((preset) => preset.id === themePresetID) ?? THEME_PRESETS[0];
 
   useEffect(() => {
-    const storedAccessToken = window.localStorage.getItem(ACCESS_TOKEN_KEY) ?? "";
-    const storedRefreshToken = window.localStorage.getItem(REFRESH_TOKEN_KEY) ?? "";
-    if (!storedAccessToken || !storedRefreshToken) {
-      return;
+    const storedTheme = window.localStorage.getItem(THEME_PRESET_KEY);
+    const storedSound = window.localStorage.getItem(SOUND_ENABLED_KEY);
+    if (storedTheme && THEME_PRESETS.some((preset) => preset.id === storedTheme)) {
+      setThemePresetID(storedTheme as ThemePresetID);
+    }
+    if (storedSound) {
+      setSoundEnabled(storedSound === "1");
     }
 
-    void bootstrapSession(storedAccessToken, storedRefreshToken);
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const syncMotion = () => setReducedMotion(media.matches);
+    syncMotion();
+    media.addEventListener("change", syncMotion);
+
+    const storedAccessToken = window.localStorage.getItem(ACCESS_TOKEN_KEY) ?? "";
+    const storedRefreshToken = window.localStorage.getItem(REFRESH_TOKEN_KEY) ?? "";
+    if (storedAccessToken && storedRefreshToken) {
+      void bootstrapSession(storedAccessToken, storedRefreshToken);
+    }
+
+    return () => {
+      media.removeEventListener("change", syncMotion);
+    };
   }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem(THEME_PRESET_KEY, themePresetID);
+  }, [themePresetID]);
+
+  useEffect(() => {
+    window.localStorage.setItem(SOUND_ENABLED_KEY, soundEnabled ? "1" : "0");
+  }, [soundEnabled]);
 
   useEffect(() => {
     if (!token || !user) {
@@ -90,6 +172,97 @@ export function AppShell() {
     }
     void refreshFeed(true);
   }, [mode, token, user]);
+
+  useEffect(() => {
+    if (!commentsOpen || !current || !token) {
+      return;
+    }
+    void fetchComments({ quoteId: current.quoteId, source: current.source, reset: true });
+  }, [commentsOpen, current?.quoteId, current?.source, token]);
+
+  useEffect(() => {
+    if (!commentsOpen || !current || !token) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void fetchComments({
+        quoteId: current.quoteId,
+        source: current.source,
+        reset: true,
+        limitOverride: Math.max(comments.length, COMMENTS_PAGE_SIZE),
+        silent: true,
+      });
+    }, COMMENTS_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [commentsOpen, comments.length, current?.quoteId, current?.source, token]);
+
+  useEffect(() => {
+    if (!actionFeedback) {
+      return;
+    }
+    const timer = window.setTimeout(() => setActionFeedback(""), 520);
+    return () => window.clearTimeout(timer);
+  }, [actionFeedback]);
+
+  useEffect(() => {
+    function handleOutsidePointer(event: PointerEvent) {
+      const target = event.target as Node | null;
+      if (!target) {
+        return;
+      }
+      if (
+        composeOpen &&
+        composeWrapRef.current &&
+        !composeWrapRef.current.contains(target) &&
+        !composeTriggerRef.current?.contains(target)
+      ) {
+        setComposeOpen(false);
+      }
+      if (
+        settingsOpen &&
+        settingsWrapRef.current &&
+        !settingsWrapRef.current.contains(target) &&
+        !settingsTriggerRef.current?.contains(target)
+      ) {
+        setSettingsOpen(false);
+      }
+      if (
+        musicOpen &&
+        musicWrapRef.current &&
+        !musicWrapRef.current.contains(target) &&
+        !musicTriggerRef.current?.contains(target)
+      ) {
+        setMusicOpen(false);
+      }
+      if (
+        adminOpen &&
+        adminWrapRef.current &&
+        !adminWrapRef.current.contains(target) &&
+        !adminTriggerRef.current?.contains(target)
+      ) {
+        setAdminOpen(false);
+      }
+      if (
+        commentsOpen &&
+        commentsWrapRef.current &&
+        !commentsWrapRef.current.contains(target) &&
+        !commentsTriggerRef.current?.contains(target)
+      ) {
+        setCommentsOpen(false);
+      }
+      if (reportOpen && reportWrapRef.current && !reportWrapRef.current.contains(target)) {
+        setReportOpen(false);
+      }
+      if (userMenuOpen && userMenuRef.current && !userMenuRef.current.contains(target)) {
+        setUserMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", handleOutsidePointer);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointer);
+    };
+  }, [adminOpen, commentsOpen, composeOpen, musicOpen, reportOpen, settingsOpen, userMenuOpen]);
 
   async function bootstrapSession(
     accessToken: string,
@@ -132,6 +305,95 @@ export function AppShell() {
     setItems([]);
     setCursor("");
     setIndex(0);
+    setComments([]);
+    setCommentsCursor("");
+    setCommentsOpen(false);
+    setSettingsOpen(false);
+    setMusicOpen(false);
+    setUserMenuOpen(false);
+  }
+
+  function getAudioContext(): AudioContext | null {
+    if (typeof window === "undefined") {
+      return null;
+    }
+    const AudioContextClass = window.AudioContext;
+    if (!AudioContextClass) {
+      return null;
+    }
+    if (!audioContextRef.current) {
+      audioContextRef.current = new AudioContextClass();
+    }
+    return audioContextRef.current;
+  }
+
+  function playInteractionSound(kind: "swipe" | "like" | "favorite" | "comment" | "panel") {
+    if (!soundEnabled || reducedMotion) {
+      return;
+    }
+    const audio = getAudioContext();
+    if (!audio) {
+      return;
+    }
+    if (audio.state === "suspended") {
+      void audio.resume();
+    }
+    const now = audio.currentTime;
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+    oscillator.connect(gain);
+    gain.connect(audio.destination);
+
+    switch (kind) {
+      case "swipe":
+        oscillator.type = "triangle";
+        oscillator.frequency.setValueAtTime(420, now);
+        oscillator.frequency.exponentialRampToValueAtTime(180, now + 0.14);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.045, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+        oscillator.start(now);
+        oscillator.stop(now + 0.16);
+        break;
+      case "like":
+        oscillator.type = "sine";
+        oscillator.frequency.setValueAtTime(510, now);
+        oscillator.frequency.exponentialRampToValueAtTime(660, now + 0.08);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.04, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+        oscillator.start(now);
+        oscillator.stop(now + 0.14);
+        break;
+      case "favorite":
+        oscillator.type = "square";
+        oscillator.frequency.setValueAtTime(370, now);
+        oscillator.frequency.exponentialRampToValueAtTime(560, now + 0.07);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.03, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+        oscillator.start(now);
+        oscillator.stop(now + 0.12);
+        break;
+      case "comment":
+      case "panel":
+        oscillator.type = "triangle";
+        oscillator.frequency.setValueAtTime(kind === "panel" ? 300 : 250, now);
+        oscillator.frequency.exponentialRampToValueAtTime(420, now + 0.09);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.03, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+        oscillator.start(now);
+        oscillator.stop(now + 0.14);
+        break;
+    }
+  }
+
+  function chooseNextVariant(): SwipeVariant {
+    const pool = SWIPE_VARIANTS.filter((variant) => variant !== lastVariantRef.current);
+    const next = pool[Math.floor(Math.random() * pool.length)] ?? "fold";
+    lastVariantRef.current = next;
+    return next;
   }
 
   async function refreshFeed(reset = false): Promise<void> {
@@ -143,12 +405,12 @@ export function AppShell() {
     try {
       const feed =
         mode === "multi"
-          ? await loadPublicFeed(reset ? "" : cursor)
+          ? await loadPublicFeed(reset ? "" : cursor, token)
           : await loadPrivateFeed(reset ? "" : cursor, token);
       if (reset) {
         setItems(feed.items);
         setIndex(0);
-        setAnimState("open-in");
+        setAnimPhase("in");
       } else {
         setItems((prev) => [...prev, ...feed.items]);
       }
@@ -174,8 +436,14 @@ export function AppShell() {
       setCursor("");
       setItems([]);
       setIndex(0);
+      setComments([]);
+      setCommentsCursor("");
+      setCommentsOpen(false);
       setPassword("");
       setNickname("");
+      if (isRegister) {
+        setWelcomeGuideOpen(true);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -227,7 +495,16 @@ export function AppShell() {
       return;
     }
     try {
-      await likeQuote(current.quoteId, current.source, token);
+      const result = await likeQuote(current.quoteId, current.source, token);
+      patchCurrentItem({
+        liked: Boolean(result.liked),
+        favorited: current.favorited,
+        likeCount: result.likeCount,
+        favoriteCount: result.favoriteCount,
+        commentCount: result.commentCount,
+      });
+      setActionFeedback("like");
+      playInteractionSound("like");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -238,21 +515,16 @@ export function AppShell() {
       return;
     }
     try {
-      await favoriteQuote(current.quoteId, current.source, token);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-
-  async function handleComment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!token || !current || !newComment.trim()) {
-      return;
-    }
-    try {
-      await createTextComment(current.quoteId, current.source, newComment, token);
-      setNewComment("");
-      setVoiceDraft(null);
+      const result = await favoriteQuote(current.quoteId, current.source, token);
+      patchCurrentItem({
+        liked: current.liked,
+        favorited: Boolean(result.favorited),
+        likeCount: result.likeCount,
+        favoriteCount: result.favoriteCount,
+        commentCount: result.commentCount,
+      });
+      setActionFeedback("favorite");
+      playInteractionSound("favorite");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -265,6 +537,7 @@ export function AppShell() {
     try {
       await createReport("quote", current.source, current.quoteId, reportReason, token);
       setReportReason("");
+      setReportOpen(false);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -292,6 +565,7 @@ export function AppShell() {
       };
       recorder.start();
       setRecording(true);
+      playInteractionSound("panel");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -314,10 +588,7 @@ export function AppShell() {
     try {
       const blob = new Blob(chunksRef.current, { type: "audio/webm" });
       const sizeBytes = blob.size;
-      const durationSec = Math.max(
-        1,
-        Math.round((Date.now() - recordStartRef.current) / 1000),
-      );
+      const durationSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
       const upload = await issueVoiceUploadURL(durationSec, sizeBytes, token);
       await uploadVoice(upload.uploadUrl, blob, token);
       setVoiceDraft({
@@ -325,7 +596,7 @@ export function AppShell() {
         durationSec,
         sizeBytes,
       });
-      setNewComment("");
+      setCommentText("");
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -339,23 +610,128 @@ export function AppShell() {
     }
   }
 
-  async function handleSendVoiceComment() {
-    if (!token || !current || !voiceDraft) {
+  async function handleCommentSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || !current) {
       return;
     }
     try {
-      await createVoiceComment(
-        current.quoteId,
-        current.source,
-        voiceDraft.publicUrl,
-        voiceDraft.durationSec,
-        voiceDraft.sizeBytes,
-        token,
-      );
-      setVoiceDraft(null);
+      if (voiceDraft) {
+        const result = await createVoiceComment(
+          current.quoteId,
+          current.source,
+          voiceDraft.publicUrl,
+          voiceDraft.durationSec,
+          voiceDraft.sizeBytes,
+          token,
+        );
+        setVoiceDraft(null);
+        patchCurrentItem({ commentCount: result.commentCount });
+        setComments((prev) => [result.comment, ...prev]);
+      } else if (commentText.trim()) {
+        const result = await createTextComment(current.quoteId, current.source, commentText, token);
+        setCommentText("");
+        patchCurrentItem({ commentCount: result.commentCount });
+        setComments((prev) => [result.comment, ...prev]);
+      } else {
+        return;
+      }
+      setCommentsOpen(true);
+      setActionFeedback("comment");
+      playInteractionSound("comment");
+      void fetchComments({
+        quoteId: current.quoteId,
+        source: current.source,
+        reset: true,
+        limitOverride: Math.max(comments.length + 1, COMMENTS_PAGE_SIZE),
+        silent: true,
+      });
     } catch (err) {
       setError((err as Error).message);
     }
+  }
+
+  async function fetchComments(options: {
+    quoteId: number;
+    source: FeedItem["source"];
+    reset: boolean;
+    limitOverride?: number;
+    silent?: boolean;
+  }) {
+    if (!token) {
+      return;
+    }
+    const limit = options.limitOverride ?? COMMENTS_PAGE_SIZE;
+    if (options.reset) {
+      if (!options.silent) {
+        setCommentsLoading(true);
+      }
+      try {
+        const result = await loadComments(options.quoteId, options.source, "", limit, token);
+        setComments(result.comments);
+        setCommentsCursor(result.nextCursor);
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        if (!options.silent) {
+          setCommentsLoading(false);
+        }
+      }
+      return;
+    }
+
+    if (!commentsCursor || commentsLoadingMore) {
+      return;
+    }
+    setCommentsLoadingMore(true);
+    try {
+      const result = await loadComments(options.quoteId, options.source, commentsCursor, COMMENTS_PAGE_SIZE, token);
+      setComments((prev) => [...prev, ...result.comments]);
+      setCommentsCursor(result.nextCursor);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setCommentsLoadingMore(false);
+    }
+  }
+
+  async function handleCommentLike(commentId: number) {
+    if (!token || !current) {
+      return;
+    }
+    try {
+      const result = await likeComment(commentId, token);
+      setComments((prev) =>
+        prev.map((comment) =>
+          comment.id === commentId
+            ? {
+                ...comment,
+                liked: result.liked,
+                likeCount: result.likeCount,
+                updatedAt: new Date().toISOString(),
+              }
+            : comment,
+        ),
+      );
+      playInteractionSound("like");
+      void fetchComments({
+        quoteId: current.quoteId,
+        source: current.source,
+        reset: true,
+        limitOverride: Math.max(comments.length, COMMENTS_PAGE_SIZE),
+        silent: true,
+      });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  function patchCurrentItem(patch: Partial<FeedItem>) {
+    setItems((prev) =>
+      prev.map((item, itemIndex) =>
+        itemIndex === index ? { ...item, ...patch } : item,
+      ),
+    );
   }
 
   async function handleAdminImport(event: FormEvent<HTMLFormElement>) {
@@ -393,17 +769,28 @@ export function AppShell() {
     }
   }
 
-  async function shiftTo(targetIndex: number) {
+  async function shiftTo(targetIndex: number, direction: SwipeDirection) {
     if (movingRef.current || targetIndex === index || targetIndex < 0 || targetIndex >= items.length) {
       return;
     }
     movingRef.current = true;
-    setAnimState("fly-out");
+    setAnimDirection(direction);
+    setAnimVariant(chooseNextVariant());
+    playInteractionSound("swipe");
+
+    if (reducedMotion) {
+      setIndex(targetIndex);
+      setAnimPhase("idle");
+      movingRef.current = false;
+      return;
+    }
+
+    setAnimPhase("out");
     await new Promise((resolve) => setTimeout(resolve, FLY_OUT_MS));
     setIndex(targetIndex);
-    setAnimState("open-in");
+    setAnimPhase("in");
     await new Promise((resolve) => setTimeout(resolve, OPEN_IN_MS));
-    setAnimState("idle");
+    setAnimPhase("idle");
     movingRef.current = false;
   }
 
@@ -412,7 +799,7 @@ export function AppShell() {
       return;
     }
     const nextIndex = Math.min(index + 1, items.length - 1);
-    await shiftTo(nextIndex);
+    await shiftTo(nextIndex, "next");
     if (nextIndex >= items.length - 2 && cursor) {
       await refreshFeed(false);
     }
@@ -422,7 +809,7 @@ export function AppShell() {
     if (items.length === 0) {
       return;
     }
-    void shiftTo(Math.max(index - 1, 0));
+    void shiftTo(Math.max(index - 1, 0), "prev");
   }
 
   function handleWheel(deltaY: number) {
@@ -438,51 +825,63 @@ export function AppShell() {
     }
   }
 
+  function handleCommentsScroll() {
+    const node = commentsListRef.current;
+    if (!node || !current) {
+      return;
+    }
+    const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+    if (nearBottom && commentsCursor && !commentsLoadingMore) {
+      void fetchComments({ quoteId: current.quoteId, source: current.source, reset: false });
+    }
+  }
+
+  function toggleCommentsPanel() {
+    setCommentsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        playInteractionSound("panel");
+      }
+      return next;
+    });
+  }
+
+  const pageStyle = {
+    "--accent": activeTheme.accent,
+    "--accent-strong": activeTheme.accentStrong,
+    "--accent-soft": activeTheme.accentSoft,
+    "--page-bg": activeTheme.pageBackground,
+    "--page-glow": activeTheme.pageGlow,
+    "--page-glow-soft": activeTheme.pageGlowSoft,
+    "--paper-gradient": activeTheme.paperGradient,
+    "--flap-gradient": activeTheme.flapGradient,
+    "--base-gradient": activeTheme.baseGradient,
+  } as CSSProperties;
+
   if (!token || !user) {
     return (
-      <div className="page auth-page">
-        <div className="card">
-          <h1>Vikings</h1>
-          <p className="sub">匿名鼓励空间，完整重启版。</p>
-          <form onSubmit={(event) => void handleAuthSubmit(event)} className="form">
-            <input
-              placeholder="邮箱"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-            <input
-              type="password"
-              placeholder="密码 (>=8位)"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-            {isRegister ? (
-              <input
-                placeholder="匿名昵称"
-                value={nickname}
-                onChange={(event) => setNickname(event.target.value)}
-              />
-            ) : null}
-            <button type="submit" disabled={loading}>
-              {isRegister ? "注册" : "登录"}
-            </button>
-          </form>
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => setIsRegister((value) => !value)}
-          >
-            {isRegister ? "已有账号，去登录" : "没有账号，去注册"}
-          </button>
-          {error ? <p className="error">{error}</p> : null}
-        </div>
+      <div className="page auth-page" style={pageStyle}>
+        <AuthSection
+          email={email}
+          password={password}
+          nickname={nickname}
+          isRegister={isRegister}
+          loading={loading}
+          error={error}
+          onSubmit={(event) => void handleAuthSubmit(event)}
+          onEmailChange={setEmail}
+          onPasswordChange={setPassword}
+          onNicknameChange={setNickname}
+          onToggleMode={() => setIsRegister((value) => !value)}
+        />
       </div>
     );
   }
 
   return (
     <div
-      className="page app-page"
+      className={`page app-page ${reducedMotion ? "reduced-motion" : ""}`}
+      style={pageStyle}
       onWheel={(event) => handleWheel(event.deltaY)}
       onTouchStart={(event) => {
         touchStartY.current = event.touches[0].clientY;
@@ -504,170 +903,138 @@ export function AppShell() {
         }
       }}
     >
-      <header className="overlay-top">
-        <div className="brand-chip">Vikings</div>
-        <div className="mode-switch">
-          <button
-            className={mode === "single" ? "active" : ""}
-            onClick={() => void handleModeSwitch("single")}
-          >
-            单人
-          </button>
-          <button
-            className={mode === "multi" ? "active" : ""}
-            onClick={() => void handleModeSwitch("multi")}
-          >
-            多人
-          </button>
-        </div>
-        <button
-          type="button"
-          className="compose-trigger"
-          onClick={() => setComposeOpen((value) => !value)}
-        >
-          {composeOpen ? "收起发布" : "发布信封"}
-        </button>
-        {user.isAdmin ? (
-          <button
-            type="button"
-            className="compose-trigger"
-            onClick={() => setAdminOpen((value) => !value)}
-          >
-            {adminOpen ? "收起管理" : "管理"}
-          </button>
-        ) : null}
-        <div className="nickname-chip">{user.nickname}</div>
-        <button type="button" className="ghost small-ghost" onClick={clearSession}>
-          退出
-        </button>
-      </header>
+      <TopNav
+        user={user}
+        mode={mode}
+        composeOpen={composeOpen}
+        settingsOpen={settingsOpen}
+        musicOpen={musicOpen}
+        adminOpen={adminOpen}
+        userMenuOpen={userMenuOpen}
+        composeTriggerRef={composeTriggerRef}
+        settingsTriggerRef={settingsTriggerRef}
+        musicTriggerRef={musicTriggerRef}
+        adminTriggerRef={adminTriggerRef}
+        userMenuRef={userMenuRef}
+        onModeSwitch={(nextMode) => void handleModeSwitch(nextMode)}
+        onToggleCompose={() => setComposeOpen((value) => !value)}
+        onToggleSettings={() => {
+          setSettingsOpen((value) => !value);
+          setMusicOpen(false);
+          playInteractionSound("panel");
+        }}
+        onToggleMusic={() => {
+          setMusicOpen((value) => !value);
+          setSettingsOpen(false);
+          playInteractionSound("panel");
+        }}
+        onToggleAdmin={() => setAdminOpen((value) => !value)}
+        onToggleUserMenu={() => setUserMenuOpen((value) => !value)}
+        onLogout={clearSession}
+      />
 
       {composeOpen ? (
-        <section className="compose-pop">
-          <form onSubmit={(event) => void handleCreateQuote(event)} className="compose-form">
-            <textarea
-              value={newQuote}
-              onChange={(event) => setNewQuote(event.target.value)}
-              placeholder="写一封给陌生人的鼓励信..."
-              rows={3}
-            />
-            <div className="compose-row">
-              <select
-                value={visibility}
-                onChange={(event) =>
-                  setVisibility(event.target.value as "public" | "private")
-                }
-              >
-                <option value="public">发布到多人模式</option>
-                <option value="private">仅自己可见</option>
-              </select>
-              <button type="submit" disabled={loading}>
-                发送
-              </button>
-            </div>
-          </form>
-        </section>
+        <ComposePanel
+          panelRef={composeWrapRef}
+          newQuote={newQuote}
+          visibility={visibility}
+          loading={loading}
+          onSubmit={(event) => void handleCreateQuote(event)}
+          onClose={() => setComposeOpen(false)}
+          onQuoteChange={setNewQuote}
+          onVisibilityChange={setVisibility}
+        />
+      ) : null}
+
+      {settingsOpen ? (
+        <SettingsPanel
+          panelRef={settingsWrapRef}
+          activeTheme={activeTheme}
+          themePresetID={themePresetID}
+          soundEnabled={soundEnabled}
+          reducedMotion={reducedMotion}
+          mode={mode}
+          onClose={() => setSettingsOpen(false)}
+          onThemeChange={setThemePresetID}
+          onToggleSound={() => setSoundEnabled((value) => !value)}
+        />
+      ) : null}
+
+      {musicOpen ? (
+        <MusicPanel panelRef={musicWrapRef} onClose={() => setMusicOpen(false)} />
       ) : null}
 
       {adminOpen ? (
-        <section className="admin-pop">
-          <form className="admin-form" onSubmit={(event) => void handleAdminImport(event)}>
-            <h3>导入系统语录</h3>
-            <textarea
-              rows={4}
-              value={systemQuotesInput}
-              onChange={(event) => setSystemQuotesInput(event.target.value)}
-              placeholder="每行一条系统语录"
-            />
-            <button type="submit">导入语录</button>
-          </form>
-          <form className="admin-form" onSubmit={(event) => void handleAddKeywords(event)}>
-            <h3>添加敏感词</h3>
-            <textarea
-              rows={3}
-              value={keywordInput}
-              onChange={(event) => setKeywordInput(event.target.value)}
-              placeholder="使用逗号或换行分隔"
-            />
-            <button type="submit">保存关键词</button>
-          </form>
-        </section>
+        <AdminPanel
+          panelRef={adminWrapRef}
+          systemQuotesInput={systemQuotesInput}
+          keywordInput={keywordInput}
+          onImport={(event) => void handleAdminImport(event)}
+          onAddKeywords={(event) => void handleAddKeywords(event)}
+          onSystemQuotesChange={setSystemQuotesInput}
+          onKeywordChange={setKeywordInput}
+        />
+      ) : null}
+
+      {welcomeGuideOpen ? (
+        <WelcomeGuide onClose={() => setWelcomeGuideOpen(false)} />
       ) : null}
 
       <main className="feed-stage">
-        {current ? (
-          <article
-            className={`quote-envelope stage-envelope ${animState}`}
-            key={`${current.source}-${current.quoteId}-${index}`}
-          >
-            <p className="quote-content">{current.content}</p>
-            <p className="quote-meta">
-              {current.source === "system" ? "系统语录" : current.nickname || "匿名"}
-            </p>
-          </article>
-        ) : (
-          <article className="quote-envelope stage-envelope empty">
-            暂无内容，先发布一封鼓励信。
-          </article>
-        )}
+        <div className="ambient-orb ambient-orb-left" />
+        <div className="ambient-orb ambient-orb-right" />
 
-        <div className="swipe-tip">上滑或下滑，切换下一封信</div>
-
-        <aside className="action-rail">
-          <button type="button" onClick={() => void handleLike()} disabled={!current}>
-            点赞
-          </button>
-          <button type="button" onClick={() => void handleFavorite()} disabled={!current}>
-            收藏
-          </button>
-          {recording ? (
-            <button type="button" onClick={stopVoiceRecord}>
-              停止录音
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void startVoiceRecord()}
-              disabled={!current || loading}
-            >
-              语音评论
-            </button>
-          )}
-          <button type="button" onClick={() => void handleSendVoiceComment()} disabled={!voiceDraft}>
-            发送语音
-          </button>
-          <button type="button" onClick={() => void onNext()} disabled={!current}>
-            下一封
-          </button>
-        </aside>
-
-        <form className="comment-dock" onSubmit={(event) => void handleComment(event)}>
-          <input
-            placeholder="写下评论..."
-            value={newComment}
-            onChange={(event) => setNewComment(event.target.value)}
+        <div className="stage-shell">
+          <ReaderStage
+            current={current}
+            mode={mode}
+            index={index}
+            animPhase={animPhase}
+            animVariant={animVariant}
+            animDirection={animDirection}
+            actionFeedback={actionFeedback}
+            commentsOpen={commentsOpen}
+            voiceDraft={voiceDraft}
+            commentsTriggerRef={commentsTriggerRef}
+            onLike={() => void handleLike()}
+            onFavorite={() => void handleFavorite()}
+            onToggleComments={toggleCommentsPanel}
+            onNext={() => void onNext()}
           />
-          <button type="submit" disabled={!current}>
-            发送评论
-          </button>
-        </form>
 
-        <div className="report-dock">
-          <input
-            placeholder="举报原因..."
-            value={reportReason}
-            onChange={(event) => setReportReason(event.target.value)}
+          <CommentsPanel
+            panelRef={commentsWrapRef}
+            listRef={commentsListRef}
+            user={user}
+            commentsOpen={commentsOpen}
+            commentsLoading={commentsLoading}
+            commentsLoadingMore={commentsLoadingMore}
+            comments={comments}
+            commentText={commentText}
+            voiceDraft={voiceDraft}
+            recording={recording}
+            loading={loading}
+            current={current}
+            onClose={() => setCommentsOpen(false)}
+            onScroll={handleCommentsScroll}
+            onSubmit={(event) => void handleCommentSubmit(event)}
+            onCommentTextChange={setCommentText}
+            onClearVoiceDraft={() => setVoiceDraft(null)}
+            onStartRecord={() => void startVoiceRecord()}
+            onStopRecord={stopVoiceRecord}
+            onLikeComment={(commentId) => void handleCommentLike(commentId)}
           />
-          <button type="button" className="ghost action-ghost" onClick={() => void handleReport()}>
-            举报
-          </button>
         </div>
 
-        {voiceDraft ? (
-          <p className="voice-status">
-            已录制 {voiceDraft.durationSec}s，点击右侧“发送语音”。
-          </p>
-        ) : null}
+        <ReportControl
+          wrapRef={reportWrapRef}
+          reportOpen={reportOpen}
+          reportReason={reportReason}
+          onToggle={() => setReportOpen((value) => !value)}
+          onReasonChange={setReportReason}
+          onSubmit={() => void handleReport()}
+        />
+
         {error ? <p className="error floating-error">{error}</p> : null}
       </main>
     </div>
