@@ -173,9 +173,6 @@ export function TopNav({
           <small>航海者</small>
           <strong>{user.nickname}</strong>
         </div>
-        <span className="library-count" aria-label="喜欢和收藏总数">
-          {likedItems.length + favoritedItems.length}
-        </span>
         <div className="library-pop" aria-label="我的喜欢和收藏">
           <div className="library-pop-head">
             <div>
