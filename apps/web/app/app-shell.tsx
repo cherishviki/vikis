@@ -30,6 +30,7 @@ import {
   AuthSection,
   CommentsPanel,
   ComposePanel,
+  LibraryBoard,
   MusicPanel,
   ReaderStage,
   ReportControl,
@@ -92,6 +93,7 @@ export function AppShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [voiceDraft, setVoiceDraft] = useState<{
     publicUrl: string;
@@ -311,6 +313,7 @@ export function AppShell() {
     setSettingsOpen(false);
     setMusicOpen(false);
     setUserMenuOpen(false);
+    setLibraryOpen(false);
   }
 
   function getAudioContext(): AudioContext | null {
@@ -827,6 +830,9 @@ export function AppShell() {
   }
 
   function handleWheel(deltaY: number) {
+    if (libraryOpen) {
+      return;
+    }
     const now = Date.now();
     if (now - lastWheelTs.current < WHEEL_GAP_MS) {
       return;
@@ -898,9 +904,15 @@ export function AppShell() {
       style={pageStyle}
       onWheel={(event) => handleWheel(event.deltaY)}
       onTouchStart={(event) => {
+        if (libraryOpen) {
+          return;
+        }
         touchStartY.current = event.touches[0].clientY;
       }}
       onTouchEnd={(event) => {
+        if (libraryOpen) {
+          return;
+        }
         const startY = touchStartY.current;
         touchStartY.current = null;
         if (startY === null) {
@@ -946,7 +958,15 @@ export function AppShell() {
         }}
         onToggleAdmin={() => setAdminOpen((value) => !value)}
         onToggleUserMenu={() => setUserMenuOpen((value) => !value)}
-        onSelectItem={(itemIndex) => void shiftTo(itemIndex, itemIndex >= index ? "next" : "prev")}
+        onOpenLibrary={() => {
+          setLibraryOpen(true);
+          setCommentsOpen(false);
+          playInteractionSound("panel");
+        }}
+        onSelectItem={(itemIndex) => {
+          setLibraryOpen(false);
+          void shiftTo(itemIndex, itemIndex >= index ? "next" : "prev");
+        }}
         onLogout={clearSession}
       />
 
@@ -1001,56 +1021,70 @@ export function AppShell() {
         <div className="ambient-orb ambient-orb-left" />
         <div className="ambient-orb ambient-orb-right" />
 
-        <div className={commentsOpen ? "stage-shell comments-layout" : "stage-shell"}>
-          <ReaderStage
-            current={current}
-            mode={mode}
-            index={index}
-            animPhase={animPhase}
-            animVariant={animVariant}
-            animDirection={animDirection}
-            actionFeedback={actionFeedback}
-            commentsOpen={commentsOpen}
-            voiceDraft={voiceDraft}
-            commentsTriggerRef={commentsTriggerRef}
-            onLike={() => void handleLike()}
-            onFavorite={() => void handleFavorite()}
-            onToggleComments={toggleCommentsPanel}
-            onNext={() => void onNext()}
+        {libraryOpen ? (
+          <LibraryBoard
+            items={items}
+            currentIndex={index}
+            onBack={() => setLibraryOpen(false)}
+            onSelectItem={(itemIndex) => {
+              setLibraryOpen(false);
+              void shiftTo(itemIndex, itemIndex >= index ? "next" : "prev");
+            }}
           />
+        ) : (
+          <div className={commentsOpen ? "stage-shell comments-layout" : "stage-shell"}>
+            <ReaderStage
+              current={current}
+              mode={mode}
+              index={index}
+              animPhase={animPhase}
+              animVariant={animVariant}
+              animDirection={animDirection}
+              actionFeedback={actionFeedback}
+              commentsOpen={commentsOpen}
+              voiceDraft={voiceDraft}
+              commentsTriggerRef={commentsTriggerRef}
+              onLike={() => void handleLike()}
+              onFavorite={() => void handleFavorite()}
+              onToggleComments={toggleCommentsPanel}
+              onNext={() => void onNext()}
+            />
 
-          <CommentsPanel
-            panelRef={commentsWrapRef}
-            listRef={commentsListRef}
-            user={user}
-            commentsOpen={commentsOpen}
-            commentsLoading={commentsLoading}
-            commentsLoadingMore={commentsLoadingMore}
-            comments={comments}
-            commentText={commentText}
-            voiceDraft={voiceDraft}
-            recording={recording}
-            loading={loading}
-            current={current}
-            onClose={() => setCommentsOpen(false)}
-            onScroll={handleCommentsScroll}
-            onSubmit={(event) => void handleCommentSubmit(event)}
-            onCommentTextChange={setCommentText}
-            onClearVoiceDraft={() => setVoiceDraft(null)}
-            onStartRecord={() => void startVoiceRecord()}
-            onStopRecord={stopVoiceRecord}
-            onLikeComment={(commentId) => void handleCommentLike(commentId)}
+            <CommentsPanel
+              panelRef={commentsWrapRef}
+              listRef={commentsListRef}
+              user={user}
+              commentsOpen={commentsOpen}
+              commentsLoading={commentsLoading}
+              commentsLoadingMore={commentsLoadingMore}
+              comments={comments}
+              commentText={commentText}
+              voiceDraft={voiceDraft}
+              recording={recording}
+              loading={loading}
+              current={current}
+              onClose={() => setCommentsOpen(false)}
+              onScroll={handleCommentsScroll}
+              onSubmit={(event) => void handleCommentSubmit(event)}
+              onCommentTextChange={setCommentText}
+              onClearVoiceDraft={() => setVoiceDraft(null)}
+              onStartRecord={() => void startVoiceRecord()}
+              onStopRecord={stopVoiceRecord}
+              onLikeComment={(commentId) => void handleCommentLike(commentId)}
+            />
+          </div>
+        )}
+
+        {!libraryOpen ? (
+          <ReportControl
+            wrapRef={reportWrapRef}
+            reportOpen={reportOpen}
+            reportReason={reportReason}
+            onToggle={() => setReportOpen((value) => !value)}
+            onReasonChange={setReportReason}
+            onSubmit={() => void handleReport()}
           />
-        </div>
-
-        <ReportControl
-          wrapRef={reportWrapRef}
-          reportOpen={reportOpen}
-          reportReason={reportReason}
-          onToggle={() => setReportOpen((value) => !value)}
-          onReasonChange={setReportReason}
-          onSubmit={() => void handleReport()}
-        />
+        ) : null}
 
         {error ? <p className="error floating-error">{error}</p> : null}
       </main>

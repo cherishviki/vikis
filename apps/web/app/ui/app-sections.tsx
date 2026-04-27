@@ -128,6 +128,7 @@ type TopNavProps = {
   onToggleMusic: () => void;
   onToggleAdmin: () => void;
   onToggleUserMenu: () => void;
+  onOpenLibrary: () => void;
   onSelectItem: (index: number) => void;
   onLogout: () => void;
 };
@@ -153,6 +154,7 @@ export function TopNav({
   onToggleMusic,
   onToggleAdmin,
   onToggleUserMenu,
+  onOpenLibrary,
   onSelectItem,
   onLogout,
 }: TopNavProps) {
@@ -187,6 +189,7 @@ export function TopNav({
               items={likedItems}
               emptyText="还没有喜欢"
               activeIndex={currentIndex}
+              limit={2}
               onSelectItem={onSelectItem}
             />
             <SavedMiniList
@@ -194,9 +197,13 @@ export function TopNav({
               items={favoritedItems}
               emptyText="还没有收藏"
               activeIndex={currentIndex}
+              limit={2}
               onSelectItem={onSelectItem}
             />
           </div>
+          <button type="button" className="library-more-link" onClick={onOpenLibrary}>
+            查看更多
+          </button>
         </div>
       </div>
 
@@ -663,14 +670,18 @@ function SavedMiniList({
   items,
   emptyText,
   activeIndex,
+  limit,
   onSelectItem,
 }: {
   title: string;
   items: Array<{ item: FeedItem; itemIndex: number }>;
   emptyText: string;
   activeIndex?: number;
+  limit?: number;
   onSelectItem: (index: number) => void;
 }) {
+  const visibleItems = typeof limit === "number" ? items.slice(0, limit) : items;
+
   return (
     <div className="saved-mini-list">
       <div className="saved-mini-title">
@@ -679,7 +690,7 @@ function SavedMiniList({
       </div>
       {items.length > 0 ? (
         <div className="saved-mini-scroll">
-          {items.map(({ item, itemIndex }) => (
+          {visibleItems.map(({ item, itemIndex }) => (
             <button
               key={`${title}-${item.source}-${item.quoteId}`}
               type="button"
@@ -694,6 +705,92 @@ function SavedMiniList({
         <p>{emptyText}</p>
       )}
     </div>
+  );
+}
+
+type LibraryBoardProps = {
+  items: FeedItem[];
+  currentIndex: number;
+  onBack: () => void;
+  onSelectItem: (index: number) => void;
+};
+
+export function LibraryBoard({ items, currentIndex, onBack, onSelectItem }: LibraryBoardProps) {
+  const likedItems = items
+    .map((item, itemIndex) => ({ item, itemIndex }))
+    .filter(({ item }) => item.liked);
+  const favoritedItems = items
+    .map((item, itemIndex) => ({ item, itemIndex }))
+    .filter(({ item }) => item.favorited);
+
+  return (
+    <section className="library-board">
+      <div className="library-board-head">
+        <div>
+          <span>我的</span>
+          <h2>喜欢 / 收藏</h2>
+        </div>
+        <button type="button" className="library-back" onClick={onBack}>
+          返回主页面
+        </button>
+      </div>
+      <div className="library-board-grid">
+        <LibraryColumn
+          title="点赞的内容"
+          items={likedItems}
+          emptyText="还没有点赞的信"
+          currentIndex={currentIndex}
+          onSelectItem={onSelectItem}
+        />
+        <LibraryColumn
+          title="收藏的内容"
+          items={favoritedItems}
+          emptyText="还没有收藏的信"
+          currentIndex={currentIndex}
+          onSelectItem={onSelectItem}
+        />
+      </div>
+    </section>
+  );
+}
+
+function LibraryColumn({
+  title,
+  items,
+  emptyText,
+  currentIndex,
+  onSelectItem,
+}: {
+  title: string;
+  items: Array<{ item: FeedItem; itemIndex: number }>;
+  emptyText: string;
+  currentIndex: number;
+  onSelectItem: (index: number) => void;
+}) {
+  return (
+    <section className="library-column">
+      <div className="library-column-head">
+        <strong>{title}</strong>
+        <span>{items.length}</span>
+      </div>
+      <div className="library-column-list">
+        {items.length === 0 ? <p className="library-empty">{emptyText}</p> : null}
+        {items.map(({ item, itemIndex }) => (
+          <button
+            key={`${title}-${item.source}-${item.quoteId}`}
+            type="button"
+            className={currentIndex === itemIndex ? "library-card is-active" : "library-card"}
+            onClick={() => onSelectItem(itemIndex)}
+          >
+            <span className="library-card-source">
+              {item.source === "system" ? "系统信笺" : item.nickname || "匿名来信"}
+            </span>
+            <strong>{getReadableQuoteContent(item.content)}</strong>
+            <small>{formatDisplayDate(item.createdAt)}</small>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
