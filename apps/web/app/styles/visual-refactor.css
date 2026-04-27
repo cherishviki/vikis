@@ -169,10 +169,27 @@
 
 .stage-shell {
   width: min(1180px, 100%);
+  transition: width 220ms ease;
+}
+
+.stage-shell.comments-layout {
+  width: min(1440px, 100%);
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 430px);
+  align-items: center;
+  gap: 18px;
 }
 
 .reading-stage {
   grid-template-columns: minmax(0, 1fr) 188px;
+}
+
+.comments-layout .reading-stage {
+  grid-template-columns: minmax(0, 1fr) 168px;
+  gap: 14px;
+}
+
+.comments-layout .quote-envelope {
+  width: min(760px, 100%);
 }
 
 .quote-envelope {
@@ -181,16 +198,77 @@
   border-radius: 8px;
   padding: clamp(38px, 5vw, 64px);
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 249, 242, 0.84)),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 249, 242, 0.72)),
     var(--paper-gradient);
+  border: 1px solid rgba(139, 101, 67, 0.16);
+  isolation: isolate;
+  transition:
+    width 220ms ease,
+    min-height 220ms ease,
+    transform 220ms ease;
 }
 
 .quote-envelope::after {
-  inset: auto 42px 40px 42px;
+  inset: 0;
+  height: auto;
+  background:
+    linear-gradient(148deg, transparent 0 49.6%, rgba(155, 119, 82, 0.16) 50%, transparent 50.4%),
+    linear-gradient(32deg, transparent 0 49.6%, rgba(155, 119, 82, 0.14) 50%, transparent 50.4%),
+    linear-gradient(180deg, transparent 58%, rgba(255, 255, 255, 0.34) 58%, rgba(244, 226, 207, 0.72) 100%);
+  opacity: 0.92;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.quote-envelope::before {
+  inset: 0 0 auto 0;
+  height: 46%;
+  background:
+    linear-gradient(180deg, rgba(255, 252, 247, 0.94), rgba(239, 219, 197, 0.62));
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  opacity: 0.96;
+  z-index: 0;
+  filter: drop-shadow(0 18px 28px rgba(98, 68, 42, 0.08));
 }
 
 .envelope-stamp {
   border-radius: 8px;
+  z-index: 2;
+}
+
+.paper-stack,
+.paper-fold,
+.paper-grain,
+.hero-ribbon,
+.letter-head,
+.quote-content,
+.quote-footer,
+.quote-stat-row {
+  z-index: 1;
+}
+
+.paper-sheet {
+  border: 1px solid rgba(125, 91, 57, 0.08);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(246, 232, 216, 0.16));
+}
+
+.paper-fold {
+  width: 132px;
+  height: 132px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.62), rgba(229, 205, 179, 0.24));
+  opacity: 0.88;
+}
+
+.paper-fold-left {
+  border-right: 1px solid rgba(139, 101, 67, 0.08);
+  border-bottom: 1px solid rgba(139, 101, 67, 0.08);
+}
+
+.paper-fold-right {
+  border-right: 1px solid rgba(139, 101, 67, 0.08);
+  border-bottom: 1px solid rgba(139, 101, 67, 0.08);
 }
 
 .quote-content {
@@ -252,6 +330,7 @@
   min-height: clamp(500px, 62vh, 680px);
   border-radius: 8px;
   background: rgba(255, 253, 249, 0.68);
+  overflow: hidden;
 }
 
 .action-icon {
@@ -266,9 +345,172 @@
   border-bottom: 1px solid currentColor;
 }
 
+.saved-rail {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid rgba(121, 84, 52, 0.12);
+}
+
+.saved-rail-head {
+  display: grid;
+  gap: 3px;
+}
+
+.saved-rail-head span {
+  color: var(--accent);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.saved-rail-head strong {
+  font-size: 14px;
+}
+
+.saved-mini-list {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.saved-mini-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.saved-mini-title small {
+  color: var(--accent-strong);
+}
+
+.saved-mini-list p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.saved-mini-item {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 8px 9px;
+  border: 1px solid rgba(121, 84, 52, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.58);
+  color: var(--ink);
+  box-shadow: none;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+
 .comments-panel {
   border-radius: 8px;
-  background: rgba(255, 253, 249, 0.78);
+  background: rgba(255, 253, 249, 0.92);
+}
+
+.comments-layout .comments-panel {
+  position: static;
+  width: 100%;
+  height: clamp(520px, 72vh, 760px);
+  max-height: none;
+  min-height: 0;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 22px 58px rgba(57, 27, 11, 0.12);
+}
+
+.comments-layout .comments-head {
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(121, 84, 52, 0.12);
+}
+
+.comments-layout .comments-title strong {
+  font-size: 20px;
+}
+
+.comments-layout .comments-title p {
+  font-size: 12px;
+}
+
+.comments-layout .comments-list {
+  gap: 14px;
+  padding: 4px 8px 12px 0;
+}
+
+.comments-layout .comment-card {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.comments-layout .comment-card.is-self {
+  justify-self: stretch;
+  background: transparent;
+  border: none;
+}
+
+.comments-layout .comment-top {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  margin-bottom: 6px;
+}
+
+.comments-layout .comment-avatar {
+  width: 38px;
+  height: 38px;
+}
+
+.comments-layout .comment-author strong {
+  font-size: 13px;
+}
+
+.comments-layout .comment-author small,
+.comments-layout .comment-top > span {
+  font-size: 11px;
+}
+
+.comment-text {
+  padding-left: 50px;
+}
+
+.comments-layout .comment-actions {
+  justify-content: flex-start;
+  padding-left: 50px;
+}
+
+.comments-layout .mini-action {
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.comments-layout .comment-dock {
+  padding-top: 14px;
+  border-top: 1px solid rgba(121, 84, 52, 0.12);
+}
+
+.comments-layout .comment-composer {
+  grid-template-columns: 1fr;
+}
+
+.comments-layout .composer-avatar {
+  display: none;
+}
+
+.comments-layout .comment-toolbar {
+  align-items: center;
 }
 
 .comment-card,
@@ -319,6 +561,18 @@
   .feed-stage {
     padding-top: 190px;
   }
+
+  .stage-shell.comments-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 400px);
+  }
+
+  .comments-layout .reading-stage {
+    grid-template-columns: 1fr;
+  }
+
+  .comments-layout .reading-side {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {
@@ -335,6 +589,10 @@
   }
 
   .reading-stage {
+    grid-template-columns: 1fr;
+  }
+
+  .stage-shell.comments-layout {
     grid-template-columns: 1fr;
   }
 
@@ -361,6 +619,10 @@
 
   .action-rail button {
     min-height: 88px;
+  }
+
+  .comments-layout .comments-panel {
+    height: min(68vh, 680px);
   }
 }
 

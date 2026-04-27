@@ -998,9 +998,10 @@ export function AppShell() {
         <div className="ambient-orb ambient-orb-left" />
         <div className="ambient-orb ambient-orb-right" />
 
-        <div className="stage-shell">
+        <div className={commentsOpen ? "stage-shell comments-layout" : "stage-shell"}>
           <ReaderStage
             current={current}
+            items={items}
             mode={mode}
             index={index}
             animPhase={animPhase}
@@ -1014,6 +1015,7 @@ export function AppShell() {
             onFavorite={() => void handleFavorite()}
             onToggleComments={toggleCommentsPanel}
             onNext={() => void onNext()}
+            onSelectItem={(itemIndex) => void shiftTo(itemIndex, itemIndex >= index ? "next" : "prev")}
           />
 
           <CommentsPanel

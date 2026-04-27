@@ -508,6 +508,7 @@ export function WelcomeGuide({ onClose }: WelcomeGuideProps) {
 
 type ReaderStageProps = {
   current: FeedItem | undefined;
+  items: FeedItem[];
   mode: PreferenceMode;
   index: number;
   animPhase: string;
@@ -521,10 +522,12 @@ type ReaderStageProps = {
   onFavorite: () => void;
   onToggleComments: () => void;
   onNext: () => void;
+  onSelectItem: (index: number) => void;
 };
 
 export function ReaderStage({
   current,
+  items = [],
   mode,
   index,
   animPhase,
@@ -538,7 +541,15 @@ export function ReaderStage({
   onFavorite,
   onToggleComments,
   onNext,
+  onSelectItem,
 }: ReaderStageProps) {
+  const likedItems = items
+    .map((item, itemIndex) => ({ item, itemIndex }))
+    .filter(({ item }) => item.liked);
+  const favoritedItems = items
+    .map((item, itemIndex) => ({ item, itemIndex }))
+    .filter(({ item }) => item.favorited);
+
   return (
     <section className="stage-main">
       <div className="reading-stage">
@@ -610,6 +621,25 @@ export function ReaderStage({
               <span>{voiceDraft ? `语音草稿 ${voiceDraft.durationSec}s` : "向下继续翻到下一封"}</span>
             </div>
 
+            <div className="saved-rail" aria-label="我的喜欢和收藏">
+              <div className="saved-rail-head">
+                <span>我的</span>
+                <strong>喜欢 / 收藏</strong>
+              </div>
+              <SavedMiniList
+                title="喜欢"
+                items={likedItems}
+                emptyText="还没有喜欢"
+                onSelectItem={onSelectItem}
+              />
+              <SavedMiniList
+                title="收藏"
+                items={favoritedItems}
+                emptyText="还没有收藏"
+                onSelectItem={onSelectItem}
+              />
+            </div>
+
             <button type="button" className="action-next" onClick={onNext} disabled={!current}>
               下一封
             </button>
@@ -617,6 +647,43 @@ export function ReaderStage({
         </aside>
       </div>
     </section>
+  );
+}
+
+function SavedMiniList({
+  title,
+  items,
+  emptyText,
+  onSelectItem,
+}: {
+  title: string;
+  items: Array<{ item: FeedItem; itemIndex: number }>;
+  emptyText: string;
+  onSelectItem: (index: number) => void;
+}) {
+  const visibleItems = items.slice(0, 3);
+
+  return (
+    <div className="saved-mini-list">
+      <div className="saved-mini-title">
+        <span>{title}</span>
+        <small>{items.length}</small>
+      </div>
+      {visibleItems.length > 0 ? (
+        visibleItems.map(({ item, itemIndex }) => (
+          <button
+            key={`${title}-${item.source}-${item.quoteId}`}
+            type="button"
+            className="saved-mini-item"
+            onClick={() => onSelectItem(itemIndex)}
+          >
+            {getReadableQuoteContent(item.content)}
+          </button>
+        ))
+      ) : (
+        <p>{emptyText}</p>
+      )}
+    </div>
   );
 }
 
@@ -735,8 +802,8 @@ export function CommentsPanel({
     >
       <div className="comments-head">
         <div className="comments-title">
-          <strong>评论区</strong>
-          <p>只有打开时才出现，不占主舞台位置</p>
+          <strong>评论</strong>
+          <p>{current ? `${current.commentCount} 条回应` : "选择一封信后查看回应"}</p>
         </div>
         <button type="button" className="panel-close" onClick={onClose}>
           收起
@@ -768,7 +835,7 @@ export function CommentsPanel({
               </div>
               <span>{new Date(comment.updatedAt).toLocaleString("zh-CN")}</span>
             </div>
-            {comment.text ? <p>{comment.text}</p> : null}
+            {comment.text ? <p className="comment-text">{comment.text}</p> : null}
             {comment.voiceUrl ? <audio controls preload="none" src={comment.voiceUrl} /> : null}
             <div className="comment-actions">
               <button
