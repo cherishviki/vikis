@@ -70,20 +70,27 @@ export function AuthSection({
         </div>
         <form onSubmit={onSubmit} className="form">
           <input
+            type="email"
             placeholder="邮箱"
             value={email}
+            autoComplete="email"
+            required
             onChange={(event) => onEmailChange(event.target.value)}
           />
           <input
             type="password"
             placeholder="密码（至少 8 位）"
             value={password}
+            autoComplete={isRegister ? "new-password" : "current-password"}
+            required
             onChange={(event) => onPasswordChange(event.target.value)}
           />
           {isRegister ? (
             <input
               placeholder="匿名昵称"
               value={nickname}
+              autoComplete="nickname"
+              required
               onChange={(event) => onNicknameChange(event.target.value)}
             />
           ) : null}
@@ -94,7 +101,7 @@ export function AuthSection({
         <button type="button" className="ghost" onClick={onToggleMode}>
           {isRegister ? "已有账号，去登录" : "没有账号，去注册"}
         </button>
-        {error ? <p className="error">{error}</p> : null}
+        {error ? <p className="error" role="alert">{error}</p> : null}
       </div>
     </section>
   );

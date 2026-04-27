@@ -424,12 +424,26 @@ export function AppShell() {
 
   async function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const normalizedEmail = email.trim();
+    const normalizedNickname = nickname.trim();
+    if (!normalizedEmail) {
+      setError("请输入邮箱。");
+      return;
+    }
+    if (!password) {
+      setError("请输入密码。");
+      return;
+    }
+    if (isRegister && !normalizedNickname) {
+      setError("请输入匿名昵称。");
+      return;
+    }
     setLoading(true);
     setError("");
     try {
       const data = isRegister
-        ? await register(email, password, nickname)
-        : await login(email, password);
+        ? await register(normalizedEmail, password, normalizedNickname)
+        : await login(normalizedEmail, password);
       persistSession(data.accessToken, data.refreshToken);
       setUser(data.user);
       setMode(data.user.preferenceMode);
