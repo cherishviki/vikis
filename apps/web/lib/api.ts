@@ -1,8 +1,12 @@
 import type {
   AuthResponse,
   AuthUser,
+  CommentInteractionResponse,
+  CommentListResponse,
   FeedResponse,
+  InteractionResponse,
   PreferenceMode,
+  QuoteComment,
   QuoteSource,
   RefreshResponse,
   VoiceUploadResult,
@@ -84,12 +88,13 @@ export async function updatePreference(
 
 export async function loadPublicFeed(
   cursor: string,
+  token?: string,
 ): Promise<FeedResponse> {
   const query = new URLSearchParams({ mode: "multi", limit: "10" });
   if (cursor) {
     query.set("cursor", cursor);
   }
-  return call<FeedResponse>(`/feed/public?${query.toString()}`);
+  return call<FeedResponse>(`/feed/public?${query.toString()}`, {}, token);
 }
 
 export async function loadPrivateFeed(
@@ -118,8 +123,8 @@ export async function likeQuote(
   quoteId: number,
   source: QuoteSource,
   token: string,
-): Promise<void> {
-  await call(`/quotes/${quoteId}/like`, {
+): Promise<InteractionResponse> {
+  return call<InteractionResponse>(`/quotes/${quoteId}/like`, {
     method: "POST",
     body: JSON.stringify({ source }),
   }, token);
@@ -129,8 +134,8 @@ export async function favoriteQuote(
   quoteId: number,
   source: QuoteSource,
   token: string,
-): Promise<void> {
-  await call(`/quotes/${quoteId}/favorite`, {
+): Promise<InteractionResponse> {
+  return call<InteractionResponse>(`/quotes/${quoteId}/favorite`, {
     method: "POST",
     body: JSON.stringify({ source }),
   }, token);
@@ -141,8 +146,8 @@ export async function createTextComment(
   source: QuoteSource,
   text: string,
   token: string,
-): Promise<void> {
-  await call(`/quotes/${quoteId}/comments`, {
+): Promise<{ comment: QuoteComment; commentCount: number }> {
+  return call<{ comment: QuoteComment; commentCount: number }>(`/quotes/${quoteId}/comments`, {
     method: "POST",
     body: JSON.stringify({ source, text }),
   }, token);
@@ -185,8 +190,8 @@ export async function createVoiceComment(
   voiceDurationSec: number,
   voiceSizeBytes: number,
   token: string,
-): Promise<void> {
-  await call(`/quotes/${quoteId}/comments`, {
+): Promise<{ comment: QuoteComment; commentCount: number }> {
+  return call<{ comment: QuoteComment; commentCount: number }>(`/quotes/${quoteId}/comments`, {
     method: "POST",
     body: JSON.stringify({
       source,
@@ -194,6 +199,29 @@ export async function createVoiceComment(
       voiceDurationSec,
       voiceSizeBytes,
     }),
+  }, token);
+}
+
+export async function loadComments(
+  quoteId: number,
+  source: QuoteSource,
+  cursor: string,
+  limit: number,
+  token: string,
+): Promise<CommentListResponse> {
+  const query = new URLSearchParams({ source, limit: String(limit) });
+  if (cursor) {
+    query.set("cursor", cursor);
+  }
+  return call<CommentListResponse>(`/quotes/${quoteId}/comments?${query.toString()}`, {}, token);
+}
+
+export async function likeComment(
+  commentId: number,
+  token: string,
+): Promise<CommentInteractionResponse> {
+  return call<CommentInteractionResponse>(`/comments/${commentId}/like`, {
+    method: "POST",
   }, token);
 }
 

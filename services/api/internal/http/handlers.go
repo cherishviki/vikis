@@ -125,7 +125,7 @@ func (api *API) PublicFeed(c *gin.Context) {
 		return
 	}
 	limit := parseLimit(c.Query("limit"))
-	result, err := api.feed.GetPublicFeed(c.Request.Context(), c.Query("cursor"), limit)
+	result, err := api.feed.GetPublicFeed(c.Request.Context(), api.optionalViewerID(c), c.Query("cursor"), limit)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
@@ -195,7 +195,7 @@ func (api *API) FavoriteQuote(c *gin.Context) {
 	api.mutateQuote(c, api.quote.FavoriteQuote)
 }
 
-func (api *API) mutateQuote(c *gin.Context, fn func(context.Context, int64, string, int64) error) {
+func (api *API) mutateQuote(c *gin.Context, fn func(context.Context, int64, string, int64) (*service.InteractionResult, error)) {
 	userID, _ := middleware.UserIDFromContext(c)
 	quoteID, err := strconv.ParseInt(c.Param("quoteId"), 10, 64)
 	if err != nil {
@@ -209,11 +209,12 @@ func (api *API) mutateQuote(c *gin.Context, fn func(context.Context, int64, stri
 		c.JSON(400, gin.H{"error": "invalid request"})
 		return
 	}
-	if err := fn(c.Request.Context(), userID, strings.TrimSpace(req.Source), quoteID); err != nil {
+	result, err := fn(c.Request.Context(), userID, strings.TrimSpace(req.Source), quoteID)
+	if err != nil {
 		api.writeQuoteError(c, err, "operation failed")
 		return
 	}
-	c.JSON(200, gin.H{"ok": true})
+	c.JSON(200, result)
 }
 
 func (api *API) CreateComment(c *gin.Context) {
@@ -244,7 +245,7 @@ func (api *API) CreateComment(c *gin.Context) {
 		trimmed := strings.TrimSpace(req.VoiceURL)
 		voiceURL = &trimmed
 	}
-	result, err := api.quote.CreateComment(c.Request.Context(), service.CreateCommentInput{
+	result, commentCount, err := api.quote.CreateComment(c.Request.Context(), service.CreateCommentInput{
 		UserID:           userID,
 		QuoteSource:      strings.TrimSpace(req.Source),
 		QuoteID:          quoteID,
@@ -257,7 +258,44 @@ func (api *API) CreateComment(c *gin.Context) {
 		api.writeQuoteError(c, err, "create comment failed")
 		return
 	}
-	c.JSON(201, result)
+	c.JSON(201, gin.H{"comment": result, "commentCount": commentCount})
+}
+
+func (api *API) ListComments(c *gin.Context) {
+	userID, _ := middleware.UserIDFromContext(c)
+	quoteID, err := strconv.ParseInt(c.Param("quoteId"), 10, 64)
+	if err != nil {
+		c.JSON(400, gin.H{"error": "invalid quoteId"})
+		return
+	}
+	comments, err := api.quote.ListComments(
+		c.Request.Context(),
+		userID,
+		strings.TrimSpace(c.Query("source")),
+		quoteID,
+		c.Query("cursor"),
+		parseLimit(c.Query("limit")),
+	)
+	if err != nil {
+		api.writeQuoteError(c, err, "list comments failed")
+		return
+	}
+	c.JSON(200, comments)
+}
+
+func (api *API) LikeComment(c *gin.Context) {
+	userID, _ := middleware.UserIDFromContext(c)
+	commentID, err := strconv.ParseInt(c.Param("commentId"), 10, 64)
+	if err != nil {
+		c.JSON(400, gin.H{"error": "invalid commentId"})
+		return
+	}
+	result, err := api.quote.ToggleCommentLike(c.Request.Context(), userID, commentID)
+	if err != nil {
+		api.writeQuoteError(c, err, "like comment failed")
+		return
+	}
+	c.JSON(200, result)
 }
 
 func (api *API) IssueVoiceUploadURL(c *gin.Context) {
@@ -411,15 +449,8 @@ func parseLimit(raw string) int {
 }
 
 func corsMiddleware() gin.HandlerFunc {
-	allowedOrigins := map[string]bool{
-		"http://localhost:3000": true,
-		"http://localhost:3001": true,
-	}
 	return func(c *gin.Context) {
-		origin := c.GetHeader("Origin")
-		if allowedOrigins[origin] {
-			c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
-		}
+		c.Writer.Header().Set("Access-Control-Allow-Origin", "http://localhost:3000")
 		c.Writer.Header().Set("Vary", "Origin")
 		c.Writer.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, OPTIONS")
@@ -456,6 +487,8 @@ func NewRouter(api *API, authMiddleware *middleware.AuthMiddleware, uploadDir st
 		authorized.POST("/quotes/:quoteId/like", api.LikeQuote)
 		authorized.POST("/quotes/:quoteId/favorite", api.FavoriteQuote)
 		authorized.POST("/quotes/:quoteId/comments", api.CreateComment)
+		authorized.GET("/quotes/:quoteId/comments", api.ListComments)
+		authorized.POST("/comments/:commentId/like", api.LikeComment)
 		authorized.POST("/comments/voice/upload-url", api.IssueVoiceUploadURL)
 		authorized.PUT("/uploads/*objectKey", api.UploadVoice)
 		authorized.POST("/reports", api.CreateReport)
@@ -469,4 +502,17 @@ func NewRouter(api *API, authMiddleware *middleware.AuthMiddleware, uploadDir st
 	}
 
 	return router
+}
+
+func (api *API) optionalViewerID(c *gin.Context) int64 {
+	header := strings.TrimSpace(c.GetHeader("Authorization"))
+	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+	if token == "" {
+		return 0
+	}
+	userID, err := api.store.FindUserIDByAccessToken(c.Request.Context(), token)
+	if err != nil {
+		return 0
+	}
+	return userID
 }

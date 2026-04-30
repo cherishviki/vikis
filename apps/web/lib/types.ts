@@ -29,6 +29,11 @@ export interface FeedItem {
   nickname?: string;
   ownerId?: number;
   createdAt: string;
+  liked: boolean;
+  favorited: boolean;
+  likeCount: number;
+  favoriteCount: number;
+  commentCount: number;
 }
 
 export interface FeedResponse {
@@ -42,4 +47,36 @@ export interface VoiceUploadResult {
   publicUrl: string;
   maxSizeBytes: number;
   maxDurationSec: number;
+}
+
+export interface InteractionResponse {
+  liked?: boolean;
+  favorited?: boolean;
+  likeCount: number;
+  favoriteCount: number;
+  commentCount: number;
+}
+
+export interface CommentInteractionResponse {
+  liked: boolean;
+  likeCount: number;
+}
+
+export interface QuoteComment {
+  id: number;
+  userId: number;
+  nickname: string;
+  text?: string;
+  voiceUrl?: string;
+  voiceDurationSec?: number;
+  voiceSizeBytes?: number;
+  createdAt: string;
+  updatedAt: string;
+  liked: boolean;
+  likeCount: number;
+}
+
+export interface CommentListResponse {
+  comments: QuoteComment[];
+  nextCursor: string;
 }

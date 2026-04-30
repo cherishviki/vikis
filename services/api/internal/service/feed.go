@@ -36,7 +36,7 @@ func NewFeedService(store *store.Store) *FeedService {
 	return &FeedService{store: store}
 }
 
-func (s *FeedService) GetPublicFeed(ctx context.Context, cursor string, limit int) (*model.FeedResult, error) {
+func (s *FeedService) GetPublicFeed(ctx context.Context, viewerID int64, cursor string, limit int) (*model.FeedResult, error) {
 	limit = normalizeLimit(limit)
 	cur, err := decodePublicCursor(cursor)
 	if err != nil {
@@ -73,7 +73,7 @@ func (s *FeedService) GetPublicFeed(ctx context.Context, cursor string, limit in
 		userQuotes = append(userQuotes, more...)
 	}
 
-	items, err := s.mixPublicItems(ctx, userQuotes, systemQuotes, limit)
+	items, err := s.mixPublicItems(ctx, viewerID, userQuotes, systemQuotes, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -112,17 +112,26 @@ func (s *FeedService) GetPrivateFeed(ctx context.Context, userID int64, cursor s
 
 	items := make([]model.FeedItem, 0, limit)
 	for _, quote := range ownQuotes {
+		summary, err := s.store.GetInteractionSummary(ctx, userID, model.QuoteSourceUser, quote.ID)
+		if err != nil {
+			return nil, err
+		}
 		items = append(items, model.FeedItem{
-			Source:    model.QuoteSourceUser,
-			QuoteID:   quote.ID,
-			Content:   quote.Content,
-			OwnerID:   quote.UserID,
-			Nickname:  user.Nickname,
-			CreatedAt: quote.CreatedAt,
+			Source:        model.QuoteSourceUser,
+			QuoteID:       quote.ID,
+			Content:       quote.Content,
+			OwnerID:       quote.UserID,
+			Nickname:      user.Nickname,
+			CreatedAt:     quote.CreatedAt,
+			Liked:         summary.Liked,
+			Favorited:     summary.Favorited,
+			LikeCount:     summary.LikeCount,
+			FavoriteCount: summary.FavoriteCount,
+			CommentCount:  summary.CommentCount,
 		})
 	}
 
-	favoriteItems, err := s.favoriteItems(ctx, favoriteRefs)
+	favoriteItems, err := s.favoriteItems(ctx, userID, favoriteRefs)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +149,7 @@ func (s *FeedService) GetPrivateFeed(ctx context.Context, userID int64, cursor s
 	}, nil
 }
 
-func (s *FeedService) mixPublicItems(ctx context.Context, users []store.UserQuoteRecord, systems []store.SystemQuoteRecord, limit int) ([]model.FeedItem, error) {
+func (s *FeedService) mixPublicItems(ctx context.Context, viewerID int64, users []store.UserQuoteRecord, systems []store.SystemQuoteRecord, limit int) ([]model.FeedItem, error) {
 	items := make([]model.FeedItem, 0, limit)
 	pattern := []string{
 		model.QuoteSourceUser, model.QuoteSourceUser, model.QuoteSourceSystem,
@@ -158,23 +167,41 @@ func (s *FeedService) mixPublicItems(ctx context.Context, users []store.UserQuot
 			if err != nil {
 				return nil, err
 			}
+			summary, err := s.store.GetInteractionSummary(ctx, viewerID, model.QuoteSourceUser, users[userIndex].ID)
+			if err != nil {
+				return nil, err
+			}
 			items = append(items, model.FeedItem{
-				Source:    model.QuoteSourceUser,
-				QuoteID:   users[userIndex].ID,
-				Content:   users[userIndex].Content,
-				OwnerID:   users[userIndex].UserID,
-				Nickname:  user.Nickname,
-				CreatedAt: users[userIndex].CreatedAt,
+				Source:        model.QuoteSourceUser,
+				QuoteID:       users[userIndex].ID,
+				Content:       users[userIndex].Content,
+				OwnerID:       users[userIndex].UserID,
+				Nickname:      user.Nickname,
+				CreatedAt:     users[userIndex].CreatedAt,
+				Liked:         summary.Liked,
+				Favorited:     summary.Favorited,
+				LikeCount:     summary.LikeCount,
+				FavoriteCount: summary.FavoriteCount,
+				CommentCount:  summary.CommentCount,
 			})
 			userIndex++
 			continue
 		}
 		if want == model.QuoteSourceSystem && systemIndex < len(systems) {
+			summary, err := s.store.GetInteractionSummary(ctx, viewerID, model.QuoteSourceSystem, systems[systemIndex].ID)
+			if err != nil {
+				return nil, err
+			}
 			items = append(items, model.FeedItem{
-				Source:    model.QuoteSourceSystem,
-				QuoteID:   systems[systemIndex].ID,
-				Content:   systems[systemIndex].Content,
-				CreatedAt: systems[systemIndex].CreatedAt,
+				Source:        model.QuoteSourceSystem,
+				QuoteID:       systems[systemIndex].ID,
+				Content:       systems[systemIndex].Content,
+				CreatedAt:     systems[systemIndex].CreatedAt,
+				Liked:         summary.Liked,
+				Favorited:     summary.Favorited,
+				LikeCount:     summary.LikeCount,
+				FavoriteCount: summary.FavoriteCount,
+				CommentCount:  summary.CommentCount,
 			})
 			systemIndex++
 			continue
@@ -184,23 +211,41 @@ func (s *FeedService) mixPublicItems(ctx context.Context, users []store.UserQuot
 			if err != nil {
 				return nil, err
 			}
+			summary, err := s.store.GetInteractionSummary(ctx, viewerID, model.QuoteSourceUser, users[userIndex].ID)
+			if err != nil {
+				return nil, err
+			}
 			items = append(items, model.FeedItem{
-				Source:    model.QuoteSourceUser,
-				QuoteID:   users[userIndex].ID,
-				Content:   users[userIndex].Content,
-				OwnerID:   users[userIndex].UserID,
-				Nickname:  user.Nickname,
-				CreatedAt: users[userIndex].CreatedAt,
+				Source:        model.QuoteSourceUser,
+				QuoteID:       users[userIndex].ID,
+				Content:       users[userIndex].Content,
+				OwnerID:       users[userIndex].UserID,
+				Nickname:      user.Nickname,
+				CreatedAt:     users[userIndex].CreatedAt,
+				Liked:         summary.Liked,
+				Favorited:     summary.Favorited,
+				LikeCount:     summary.LikeCount,
+				FavoriteCount: summary.FavoriteCount,
+				CommentCount:  summary.CommentCount,
 			})
 			userIndex++
 			continue
 		}
 		if systemIndex < len(systems) {
+			summary, err := s.store.GetInteractionSummary(ctx, viewerID, model.QuoteSourceSystem, systems[systemIndex].ID)
+			if err != nil {
+				return nil, err
+			}
 			items = append(items, model.FeedItem{
-				Source:    model.QuoteSourceSystem,
-				QuoteID:   systems[systemIndex].ID,
-				Content:   systems[systemIndex].Content,
-				CreatedAt: systems[systemIndex].CreatedAt,
+				Source:        model.QuoteSourceSystem,
+				QuoteID:       systems[systemIndex].ID,
+				Content:       systems[systemIndex].Content,
+				CreatedAt:     systems[systemIndex].CreatedAt,
+				Liked:         summary.Liked,
+				Favorited:     summary.Favorited,
+				LikeCount:     summary.LikeCount,
+				FavoriteCount: summary.FavoriteCount,
+				CommentCount:  summary.CommentCount,
 			})
 			systemIndex++
 		}
@@ -209,7 +254,7 @@ func (s *FeedService) mixPublicItems(ctx context.Context, users []store.UserQuot
 	return items, nil
 }
 
-func (s *FeedService) favoriteItems(ctx context.Context, refs []store.FavoriteRef) ([]model.FeedItem, error) {
+func (s *FeedService) favoriteItems(ctx context.Context, viewerID int64, refs []store.FavoriteRef) ([]model.FeedItem, error) {
 	items := make([]model.FeedItem, 0, len(refs))
 	userIDs := make([]int64, 0)
 	systemIDs := make([]int64, 0)
@@ -249,13 +294,22 @@ func (s *FeedService) favoriteItems(ctx context.Context, refs []store.FavoriteRe
 			if err != nil {
 				return nil, err
 			}
+			summary, err := s.store.GetInteractionSummary(ctx, viewerID, model.QuoteSourceUser, quote.ID)
+			if err != nil {
+				return nil, err
+			}
 			items = append(items, model.FeedItem{
-				Source:    model.QuoteSourceUser,
-				QuoteID:   quote.ID,
-				Content:   quote.Content,
-				OwnerID:   quote.UserID,
-				Nickname:  user.Nickname,
-				CreatedAt: quote.CreatedAt,
+				Source:        model.QuoteSourceUser,
+				QuoteID:       quote.ID,
+				Content:       quote.Content,
+				OwnerID:       quote.UserID,
+				Nickname:      user.Nickname,
+				CreatedAt:     quote.CreatedAt,
+				Liked:         summary.Liked,
+				Favorited:     summary.Favorited,
+				LikeCount:     summary.LikeCount,
+				FavoriteCount: summary.FavoriteCount,
+				CommentCount:  summary.CommentCount,
 			})
 			continue
 		}
@@ -263,11 +317,20 @@ func (s *FeedService) favoriteItems(ctx context.Context, refs []store.FavoriteRe
 		if !ok {
 			continue
 		}
+		summary, err := s.store.GetInteractionSummary(ctx, viewerID, model.QuoteSourceSystem, quote.ID)
+		if err != nil {
+			return nil, err
+		}
 		items = append(items, model.FeedItem{
-			Source:    model.QuoteSourceSystem,
-			QuoteID:   quote.ID,
-			Content:   quote.Content,
-			CreatedAt: quote.CreatedAt,
+			Source:        model.QuoteSourceSystem,
+			QuoteID:       quote.ID,
+			Content:       quote.Content,
+			CreatedAt:     quote.CreatedAt,
+			Liked:         summary.Liked,
+			Favorited:     summary.Favorited,
+			LikeCount:     summary.LikeCount,
+			FavoriteCount: summary.FavoriteCount,
+			CommentCount:  summary.CommentCount,
 		})
 	}
 

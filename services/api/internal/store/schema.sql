@@ -60,6 +60,15 @@ CREATE TABLE IF NOT EXISTS quote_comments (
   INDEX idx_quote_comments_quote (quote_source, quote_id)
 );
 
+CREATE TABLE IF NOT EXISTS comment_likes (
+  id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+  user_id BIGINT UNSIGNED NOT NULL,
+  comment_id BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  UNIQUE KEY uniq_comment_like (user_id, comment_id),
+  INDEX idx_comment_likes_comment_id (comment_id)
+);
+
 CREATE TABLE IF NOT EXISTS reports (
   id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   reporter_id BIGINT UNSIGNED NOT NULL,

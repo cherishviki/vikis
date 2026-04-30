@@ -62,6 +62,7 @@ type FavoriteRef struct {
 type CommentRecord struct {
 	ID               int64     `json:"id"`
 	UserID           int64     `json:"userId"`
+	Nickname         string    `json:"nickname"`
 	QuoteSource      string    `json:"quoteSource"`
 	QuoteID          int64     `json:"quoteId"`
 	Text             *string   `json:"text,omitempty"`
@@ -70,6 +71,16 @@ type CommentRecord struct {
 	VoiceSizeBytes   *int64    `json:"voiceSizeBytes,omitempty"`
 	CreatedAt        time.Time `json:"createdAt"`
 	UpdatedAt        time.Time `json:"updatedAt"`
+	Liked            bool      `json:"liked"`
+	LikeCount        int64     `json:"likeCount"`
+}
+
+type InteractionSummary struct {
+	Liked         bool
+	Favorited     bool
+	LikeCount     int64
+	FavoriteCount int64
+	CommentCount  int64
 }
 
 type ReportRecord struct {
@@ -454,18 +465,34 @@ func (s *Store) getUserQuotesByIDs(ctx context.Context, ids []int64) ([]UserQuot
 	return result, rows.Err()
 }
 
-func (s *Store) AddLike(ctx context.Context, userID int64, source string, quoteID int64) error {
+func (s *Store) ToggleLike(ctx context.Context, userID int64, source string, quoteID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	_, err := s.mysql.ExecContext(ctx, `INSERT IGNORE INTO quote_likes (user_id, quote_source, quote_id, created_at) VALUES (?, ?, ?, ?)`, userID, source, quoteID, time.Now())
-	return err
+	exists, err := s.hasInteraction(ctx, "quote_likes", userID, source, quoteID)
+	if err != nil {
+		return false, err
+	}
+	if exists {
+		_, err = s.mysql.ExecContext(ctx, `DELETE FROM quote_likes WHERE user_id = ? AND quote_source = ? AND quote_id = ?`, userID, source, quoteID)
+		return false, err
+	}
+	_, err = s.mysql.ExecContext(ctx, `INSERT INTO quote_likes (user_id, quote_source, quote_id, created_at) VALUES (?, ?, ?, ?)`, userID, source, quoteID, time.Now())
+	return err == nil, err
 }
 
-func (s *Store) AddFavorite(ctx context.Context, userID int64, source string, quoteID int64) error {
+func (s *Store) ToggleFavorite(ctx context.Context, userID int64, source string, quoteID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	_, err := s.mysql.ExecContext(ctx, `INSERT IGNORE INTO quote_favorites (user_id, quote_source, quote_id, created_at) VALUES (?, ?, ?, ?)`, userID, source, quoteID, time.Now())
-	return err
+	exists, err := s.hasInteraction(ctx, "quote_favorites", userID, source, quoteID)
+	if err != nil {
+		return false, err
+	}
+	if exists {
+		_, err = s.mysql.ExecContext(ctx, `DELETE FROM quote_favorites WHERE user_id = ? AND quote_source = ? AND quote_id = ?`, userID, source, quoteID)
+		return false, err
+	}
+	_, err = s.mysql.ExecContext(ctx, `INSERT INTO quote_favorites (user_id, quote_source, quote_id, created_at) VALUES (?, ?, ?, ?)`, userID, source, quoteID, time.Now())
+	return err == nil, err
 }
 
 func (s *Store) ListFavoritesByUser(ctx context.Context, userID int64, offset int, limit int) ([]FavoriteRef, error) {
@@ -503,7 +530,158 @@ func (s *Store) CreateComment(ctx context.Context, comment CommentRecord) (Comme
 	comment.ID = id
 	comment.CreatedAt = now
 	comment.UpdatedAt = now
+	comment.LikeCount = 0
+	comment.Liked = false
+	user, userErr := s.FindUserByID(ctx, comment.UserID)
+	if userErr == nil {
+		comment.Nickname = user.Nickname
+	}
 	return comment, nil
+}
+
+func (s *Store) GetCommentByID(ctx context.Context, commentID int64) (CommentRecord, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	row := CommentRecord{}
+	err := s.mysql.QueryRowContext(ctx, `
+SELECT id, user_id, quote_source, quote_id, text, voice_url, voice_duration_sec, voice_size_bytes, created_at, updated_at
+FROM quote_comments
+WHERE id = ?
+LIMIT 1`, commentID).Scan(
+		&row.ID,
+		&row.UserID,
+		&row.QuoteSource,
+		&row.QuoteID,
+		&row.Text,
+		&row.VoiceURL,
+		&row.VoiceDurationSec,
+		&row.VoiceSizeBytes,
+		&row.CreatedAt,
+		&row.UpdatedAt,
+	)
+	if err != nil {
+		return CommentRecord{}, err
+	}
+	user, userErr := s.FindUserByID(ctx, row.UserID)
+	if userErr == nil {
+		row.Nickname = user.Nickname
+	}
+	return row, nil
+}
+
+func (s *Store) ListComments(ctx context.Context, viewerID int64, source string, quoteID int64, offset int, limit int) ([]CommentRecord, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rows, err := s.mysql.QueryContext(ctx, `
+SELECT
+  c.id,
+  c.user_id,
+  u.nickname,
+  c.quote_source,
+  c.quote_id,
+  c.text,
+  c.voice_url,
+  c.voice_duration_sec,
+  c.voice_size_bytes,
+  c.created_at,
+  c.updated_at,
+  COUNT(cl.id) AS like_count,
+  MAX(CASE WHEN cl.user_id = ? THEN 1 ELSE 0 END) AS liked
+FROM quote_comments c
+JOIN users u ON u.id = c.user_id
+LEFT JOIN comment_likes cl ON cl.comment_id = c.id
+WHERE c.quote_source = ? AND c.quote_id = ?
+GROUP BY c.id, c.user_id, u.nickname, c.quote_source, c.quote_id, c.text, c.voice_url, c.voice_duration_sec, c.voice_size_bytes, c.created_at, c.updated_at
+ORDER BY like_count DESC, c.updated_at DESC, c.id DESC
+LIMIT ? OFFSET ?`, viewerID, source, quoteID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []CommentRecord
+	for rows.Next() {
+		var row CommentRecord
+		var liked int
+		if err := rows.Scan(&row.ID, &row.UserID, &row.Nickname, &row.QuoteSource, &row.QuoteID, &row.Text, &row.VoiceURL, &row.VoiceDurationSec, &row.VoiceSizeBytes, &row.CreatedAt, &row.UpdatedAt, &row.LikeCount, &liked); err != nil {
+			return nil, err
+		}
+		row.Liked = liked > 0
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) ToggleCommentLike(ctx context.Context, userID int64, commentID int64) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var count int
+	if err := s.mysql.QueryRowContext(ctx, `SELECT COUNT(*) FROM comment_likes WHERE user_id = ? AND comment_id = ?`, userID, commentID).Scan(&count); err != nil {
+		return false, err
+	}
+	now := time.Now()
+	if count > 0 {
+		if _, err := s.mysql.ExecContext(ctx, `DELETE FROM comment_likes WHERE user_id = ? AND comment_id = ?`, userID, commentID); err != nil {
+			return false, err
+		}
+		if _, err := s.mysql.ExecContext(ctx, `UPDATE quote_comments SET updated_at = ? WHERE id = ?`, now, commentID); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	if _, err := s.mysql.ExecContext(ctx, `INSERT INTO comment_likes (user_id, comment_id, created_at) VALUES (?, ?, ?)`, userID, commentID, now); err != nil {
+		return false, err
+	}
+	if _, err := s.mysql.ExecContext(ctx, `UPDATE quote_comments SET updated_at = ? WHERE id = ?`, now, commentID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *Store) GetCommentLikeSummary(ctx context.Context, userID int64, commentID int64) (int64, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var likeCount int64
+	if err := s.mysql.QueryRowContext(ctx, `SELECT COUNT(*) FROM comment_likes WHERE comment_id = ?`, commentID).Scan(&likeCount); err != nil {
+		return 0, false, err
+	}
+	liked := false
+	if userID != 0 {
+		var count int
+		if err := s.mysql.QueryRowContext(ctx, `SELECT COUNT(*) FROM comment_likes WHERE user_id = ? AND comment_id = ?`, userID, commentID).Scan(&count); err != nil {
+			return 0, false, err
+		}
+		liked = count > 0
+	}
+	return likeCount, liked, nil
+}
+
+func (s *Store) GetInteractionSummary(ctx context.Context, viewerID int64, source string, quoteID int64) (InteractionSummary, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	summary := InteractionSummary{}
+	if err := s.mysql.QueryRowContext(ctx, `SELECT COUNT(*) FROM quote_likes WHERE quote_source = ? AND quote_id = ?`, source, quoteID).Scan(&summary.LikeCount); err != nil {
+		return summary, err
+	}
+	if err := s.mysql.QueryRowContext(ctx, `SELECT COUNT(*) FROM quote_favorites WHERE quote_source = ? AND quote_id = ?`, source, quoteID).Scan(&summary.FavoriteCount); err != nil {
+		return summary, err
+	}
+	if err := s.mysql.QueryRowContext(ctx, `SELECT COUNT(*) FROM quote_comments WHERE quote_source = ? AND quote_id = ?`, source, quoteID).Scan(&summary.CommentCount); err != nil {
+		return summary, err
+	}
+	if viewerID != 0 {
+		summary.Liked, _ = s.hasInteraction(ctx, "quote_likes", viewerID, source, quoteID)
+		summary.Favorited, _ = s.hasInteraction(ctx, "quote_favorites", viewerID, source, quoteID)
+	}
+	return summary, nil
+}
+
+func (s *Store) hasInteraction(ctx context.Context, table string, userID int64, source string, quoteID int64) (bool, error) {
+	var count int
+	query := fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_id = ? AND quote_source = ? AND quote_id = ?`, table)
+	if err := s.mysql.QueryRowContext(ctx, query, userID, source, quoteID).Scan(&count); err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func (s *Store) ListKeywords(ctx context.Context) ([]string, error) {

@@ -36,12 +36,17 @@ type RefreshResult struct {
 }
 
 type FeedItem struct {
-	Source    string    `json:"source"`
-	QuoteID   int64     `json:"quoteId"`
-	Content   string    `json:"content"`
-	Nickname  string    `json:"nickname,omitempty"`
-	OwnerID   int64     `json:"ownerId,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
+	Source        string    `json:"source"`
+	QuoteID       int64     `json:"quoteId"`
+	Content       string    `json:"content"`
+	Nickname      string    `json:"nickname,omitempty"`
+	OwnerID       int64     `json:"ownerId,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+	Liked         bool      `json:"liked"`
+	Favorited     bool      `json:"favorited"`
+	LikeCount     int64     `json:"likeCount"`
+	FavoriteCount int64     `json:"favoriteCount"`
+	CommentCount  int64     `json:"commentCount"`
 }
 
 type FeedResult struct {
@@ -66,4 +71,23 @@ type HealthResponse struct {
 	Status  string                 `json:"status"`
 	Service string                 `json:"service"`
 	Checks  map[string]HealthCheck `json:"checks"`
+}
+
+type QuoteComment struct {
+	ID               int64     `json:"id"`
+	UserID           int64     `json:"userId"`
+	Nickname         string    `json:"nickname"`
+	Text             *string   `json:"text,omitempty"`
+	VoiceURL         *string   `json:"voiceUrl,omitempty"`
+	VoiceDurationSec *int      `json:"voiceDurationSec,omitempty"`
+	VoiceSizeBytes   *int64    `json:"voiceSizeBytes,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
+	Liked            bool      `json:"liked"`
+	LikeCount        int64     `json:"likeCount"`
+}
+
+type CommentListResult struct {
+	Comments   []QuoteComment `json:"comments"`
+	NextCursor string         `json:"nextCursor"`
 }
